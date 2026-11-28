@@ -46,7 +46,6 @@
 - [Features](#️-features)
 - [Installation](#-installation)
 - [Command Line](#-command-line)
-- [Free vs. Pro](#-free-vs-pro)
 - [Languages](#-languages)
 - [Support the Project](#-support-the-project)
 - [Contributors](#-contributors)
@@ -247,6 +246,6 @@ The bot and the web panel are fully translated into:
 
 <div align="center">
 
-📖 [Documentation](https://mirzabot.com/docs/) · 💬 [Channel](https://t.me/mirzapanel) · 👥 [Group](https://t.me/mirzapanelgroup) · ⭐ [Star on GitHub](https://github.com/OneLegChicken/mirzabot)
+📖 [Documentation](https://mirzabot.com/docs/) 
 
 </div>
