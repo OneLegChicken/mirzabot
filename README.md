@@ -47,7 +47,6 @@
 - [Installation](#-installation)
 - [Command Line](#-command-line)
 - [Languages](#-languages)
-- [Support the Project](#-support-the-project)
 - [Contributors](#-contributors)
 
 ---
