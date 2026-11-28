@@ -4,35 +4,6 @@
 
 ### A Telegram bot for selling VPN services, with fully automated config creation.
 
-<p>
-  <a href="https://t.me/mirzapanel">
-    <img src="https://img.shields.io/badge/Telegram-Channel-2CA5E0?style=for-the-badge&logo=telegram&logoColor=white" alt="Telegram Channel"/>
-  </a>
-  <a href="https://t.me/mirzapanelgroup">
-    <img src="https://img.shields.io/badge/Telegram-Group-229ED9?style=for-the-badge&logo=telegram&logoColor=white" alt="Telegram Group"/>
-  </a>
-  <a href="https://mirzabot.com/docs/">
-    <img src="https://img.shields.io/badge/Docs-mirzabot.com-38BDF8?style=for-the-badge&logo=readthedocs&logoColor=white" alt="Documentation"/>
-  </a>
-</p>
-
-<p>
-  <a href="https://github.com/OneLegChicken/mirzabot/stargazers">
-    <img src="https://img.shields.io/github/stars/mahdiMGF2/mirzabot?style=flat-square&color=f5c518" alt="Stars"/>
-  </a>
-  <a href="https://github.com/OneLegChicken/mirzabot/network/members">
-    <img src="https://img.shields.io/github/forks/mahdiMGF2/mirzabot?style=flat-square" alt="Forks"/>
-  </a>
-  <a href="https://github.com/OneLegChicken/mirzabot/issues">
-    <img src="https://img.shields.io/github/issues/mahdiMGF2/mirzabot?style=flat-square" alt="Issues"/>
-  </a>
-  <a href="https://github.com/OneLegChicken/mirzabot/blob/main/LICENSE">
-    <img src="https://img.shields.io/github/license/mahdiMGF2/mirzabot?style=flat-square" alt="License"/>
-  </a>
-  <img src="https://img.shields.io/badge/PHP-8.5.4%2B-777BB4?style=flat-square&logo=php&logoColor=white" alt="PHP 8.5.4+ (or PHP 8.4.27+)"/>
-</p>
-
-</div>
 
 ---
 
