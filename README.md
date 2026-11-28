@@ -3,9 +3,9 @@
 # 🤖 Mirza Bot
 
 ### A Telegram bot for selling VPN services, with fully automated config creation.
-
-
 ---
+</div>
+
 
 ## 📚 Contents
 
