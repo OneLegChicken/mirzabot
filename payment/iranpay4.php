@@ -96,7 +96,9 @@ if (!claimPaymentPaid($order_id)) {
 }
 
 try {
-    DirectPayment($order_id, "../images.jpg");
+    if (!DirectPayment($order_id, "../images.jpg")) {
+        iranpay4_finish(false, $failedTitle, $textbotlang['users']['orderTracking']['deliveryReview']);
+    }
 } catch (Throwable $error) {
     error_log("iranpay4: DirectPayment failed for {$order_id}: " . $error->getMessage());
     iranpay4_finish(false, $failedTitle, 'پرداخت تایید شد ولی تحویل سرویس خطا داد. با پشتیبانی تماس بگیرید.');
@@ -110,20 +112,6 @@ $statement->bindValue(':id_order', $order_id);
 $statement->execute();
 
 $buyer = select("user", "*", "id", $payment['id_user'], "select");
-
-$cashback = intval(getPaySettingValue('chashbackiranpay4', '0'));
-if ($cashback > 0 && $buyer) {
-    $reward = intval($price * $cashback / 100);
-    if ($reward > 0) {
-        addBalance($payment['id_user'], $reward);
-        sendmessage(
-            $buyer['id'],
-            sprintf($textbotlang['paymentGateway']['giftReport'], number_format($reward)),
-            null,
-            'HTML'
-        );
-    }
-}
 
 if ($buyer && strlen((string) ($setting['Channel_Report'] ?? '')) > 0) {
     $paymentreports = config_get('topic', "paymentreport");

@@ -107,6 +107,42 @@ if ($adminrulecheck['rule'] != "administrator") {
         return;
     }
 }
+$openDeliveryQueue = $datain === '' && $text === $textbotlang['Admin']['deliveryQueue']['button'];
+$deliveryAction = preg_match('/\Adelivery(queue|open|retry):([1-9][0-9]{0,9})\z/', $datain, $deliveryMatch);
+$deliveryResolution = preg_match('/\Adelivery(confirm|resolve):(delivered|refund):([1-9][0-9]{0,9})\z/', $datain, $deliveryMatchResolution);
+if ($openDeliveryQueue || $deliveryAction || $deliveryResolution) {
+    if ($adminrulecheck['rule'] !== 'administrator' || $Chat_type !== 'private') {
+        return;
+    }
+    require_once __DIR__ . '/admin_delivery.php';
+    if ($datain !== '') {
+        telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id]);
+    }
+    $labels = $textbotlang['Admin']['deliveryQueue'];
+    $action = $deliveryMatch[1] ?? $deliveryMatchResolution[1] ?? 'queue';
+    $id = (int) ($deliveryMatch[2] ?? $deliveryMatchResolution[3] ?? 1);
+    try {
+        [$deliveryText, $deliveryKeyboard] = match ($action) {
+            'queue' => adminDeliveryView($pdo, $id, $textbotlang),
+            'open' => adminDeliveryDetail($pdo, $id, $textbotlang),
+            'confirm' => adminDeliveryConfirm($pdo, $id, $deliveryMatchResolution[2], $textbotlang),
+            'resolve' => adminDeliveryDetail($pdo, $id, $textbotlang,
+                resolveAdminDelivery($pdo, $id, $deliveryMatchResolution[2], $textbotlang) ? $labels['resolved'] : $labels['unchanged']),
+            'retry' => adminDeliveryDetail($pdo, $id, $textbotlang,
+                retryAdminDelivery($pdo, $id) ? $labels['resolved'] : $labels['unchanged']),
+        };
+    } catch (Throwable $e) {
+        error_log('Could not update the payment delivery queue.');
+        sendmessage($from_id, $labels['unchanged'], null, 'HTML');
+        return;
+    }
+    if ($openDeliveryQueue) {
+        sendmessage($from_id, $deliveryText, $deliveryKeyboard, 'HTML');
+    } else {
+        Editmessagetext($from_id, $message_id, $deliveryText, $deliveryKeyboard, 'HTML');
+    }
+    return;
+}
 $openReceiptQueue = $datain === '' && $text === $textbotlang['keyboard']['pendingReceipts'];
 $receiptQueuePage = preg_match('/\Areceiptqueue:([1-9][0-9]{0,8})\z/', $datain, $receiptPage);
 $receiptQueueItem = preg_match('/\Areceiptopen:([1-9][0-9]{0,9})\z/', $datain, $receiptItem);
@@ -1848,8 +1884,8 @@ elseif ($datain == "systemsms") {
         return;
     }
     $claim = $isDigipay
-        ? $pdo->prepare("UPDATE payment_report SET payment_Status = 'paid', fulfillment_status = 'pending' WHERE id_order = ? AND Payment_Method = 'DigiPay credit' AND payment_Status = 'waiting'")
-        : $pdo->prepare("UPDATE payment_report SET payment_Status = 'paid', fulfillment_status = 'pending' WHERE id_order = ? AND payment_Status NOT IN ('paid', 'reject') AND COALESCE(Payment_Method, '') <> 'DigiPay credit'");
+        ? $pdo->prepare("UPDATE payment_report SET payment_Status = 'paid', fulfillment_status = 'queued', delivery_updated_at = UNIX_TIMESTAMP() WHERE id_order = ? AND Payment_Method = 'DigiPay credit' AND payment_Status = 'waiting'")
+        : $pdo->prepare("UPDATE payment_report SET payment_Status = 'paid', fulfillment_status = 'queued', delivery_updated_at = UNIX_TIMESTAMP() WHERE id_order = ? AND payment_Status NOT IN ('paid', 'reject') AND COALESCE(Payment_Method, '') <> 'DigiPay credit'");
     $claim->execute([$order_id]);
     clearSelectCache('payment_report');
     if ($claim->rowCount() === 0) {
@@ -1866,19 +1902,14 @@ elseif ($datain == "systemsms") {
     if ($isDigipay) {
         telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id]);
     }
-    DirectPayment($order_id);
+    if (!DirectPayment($order_id)) {
+        Editmessagetext($from_id, $message_id, $textbotlang['Admin']['deliveryQueue']['approvalPending'], null, 'HTML');
+        return;
+    }
     if ($isDigipay) {
         Editmessagetext($from_id, $message_id, '✅ پرداخت دیجی‌پی تأیید شد.', $Confirm_pay);
     }
-    $pricecashback = config_get('pay', "chashbackcart");
     $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
-    if ($pricecashback != "0" && $Payment_report['Payment_Method'] === 'cart to cart') {
-        $result = ($Payment_report['price'] * $pricecashback) / 100;
-        addBalance($Balance_id['id'], $result);
-        $pricecashback = number_format($pricecashback);
-        $text_report = sprintf($textbotlang['users']['Balance']['giftDepositAlt'], $result);
-        sendmessage($Balance_id['id'], $text_report, null, 'HTML');
-    }
     $Payment_report['price'] = number_format($Payment_report['price']);
     $text_report = sprintf($textbotlang['Admin']['reportgroup']['paymentApproved'], $Payment_report['Payment_Method'], $from_id, $Payment_report['price'], $Payment_report['id_user'], $Balance_id['username'], $order_id);
     if (strlen($setting['Channel_Report']) > 0) {
@@ -4253,11 +4284,7 @@ elseif ($datain == "systemsms") {
         ]);
         return;
     }
-    update("user", "Processing_value", $id_order, "id", $from_id);
-    $claim = $pdo->prepare("UPDATE payment_report SET payment_Status = 'paid', fulfillment_status = 'pending' WHERE id_order = ? AND payment_Status NOT IN ('paid', 'reject') AND COALESCE(Payment_Method, '') <> 'DigiPay credit'");
-    $claim->execute([$id_order]);
-    clearSelectCache('payment_report');
-    if ($claim->rowCount() === 0) {
+    if (($Payment_report['payment_Status'] ?? null) !== 'waiting') {
         telegram('answerCallbackQuery', array(
             'callback_query_id' => $callback_query_id,
             'text' => $textbotlang['Admin']['Payment']['reviewedPayment'],
@@ -4266,12 +4293,11 @@ elseif ($datain == "systemsms") {
         ));
         return;
     }
-
+    update("user", "Processing_value", $id_order, "id", $from_id);
     sendmessage($from_id, $textbotlang['Admin']['manageUser']['addBalanceUserDesc'], $backadmin, 'html');
     step('addbalancemanual', $from_id);
-    Editmessagetext($from_id, $message_id, $text_inline, null);
 } elseif ($user['step'] == "addbalancemanual") {
-    if (!ctype_digit($text)) {
+    if (!ctype_digit($text) || (int) $text <= 0) {
         sendmessage($from_id, $textbotlang['Admin']['Balance']['invalidPrice'], $backadmin, 'HTML');
         return;
     }
@@ -4281,11 +4307,14 @@ elseif ($datain == "systemsms") {
         sendmessage($from_id, $textbotlang['keyboard']['transactionDeleted'], $keyboardadmin, 'HTML');
         return;
     }
-    sendmessage($from_id, $textbotlang['Admin']['Balance']['addBalanceUser'], $keyboardadmin, 'HTML');
     $Balance_user = select("user", "*", "id", $Payment_report['id_user'], "select");
     $balanceusers = number_format($text, 0);
-    addBalance($Payment_report['id_user'], $text);
-    recordPaymentFulfillment($Payment_report, 'wallet_credited');
+    if (!creditManualPaymentOnce($pdo, $Payment_report, (int) $text)) {
+        step('home', $from_id);
+        sendmessage($from_id, $textbotlang['Admin']['Payment']['reviewedPayment'], $keyboardadmin, 'HTML');
+        return;
+    }
+    sendmessage($from_id, $textbotlang['Admin']['Balance']['addBalanceUser'], $keyboardadmin, 'HTML');
     $textadd = sprintf($textbotlang['users']['Balance']['addedNotice3'], $balanceusers);
     sendmessage($Payment_report['id_user'], $textadd, null, 'HTML');
     $text_report = sprintf($textbotlang['Admin']['reportgroup']['balanceManualAdd'], $Payment_report['id_user'], $Balance_user['username'], $Payment_report['price'], $text);
@@ -5567,28 +5596,34 @@ if ($datain == "settimecornremove" && $adminrulecheck['rule'] == "administrator"
     sendmessage($from_id, $textoptimize, $Response, 'HTML');
 } elseif ($datain == "optimizebot" && $adminrulecheck['rule'] == "administrator") {
     #remove data
+    $pendingDelivery = "NOT EXISTS (SELECT 1 FROM payment_report p
+        WHERE (p.id_order = invoice.id_payment AND p.payment_Status IN ('Unpaid', 'waiting'))
+        OR (p.payment_Status = 'paid' AND (
+            (p.id_order = invoice.id_payment AND invoice.Status IN ('unpaid', 'Unsuccessful'))
+            OR ((p.id_order = invoice.id_payment OR p.delivery_invoice_id = invoice.id_invoice)
+                AND p.fulfillment_status IN ('queued', 'processing', 'pending', 'review')))))";
     $testServiceName = $textbotlang['common']['labels']['testServiceName'];
-    $stmt = $pdo->prepare("SELECT id_user, discount_code FROM invoice WHERE Status IN ('unpaid', 'Unsuccessful') AND name_product != :mp11 AND CAST(time_sell AS UNSIGNED) < :olderThan AND discount_code IS NOT NULL AND discount_code != ''");
+    $stmt = $pdo->prepare("SELECT id_user, discount_code FROM invoice WHERE Status IN ('unpaid', 'Unsuccessful') AND name_product != :mp11 AND CAST(time_sell AS UNSIGNED) < :olderThan AND $pendingDelivery AND discount_code IS NOT NULL AND discount_code != ''");
     $stmt->execute([':mp11' => $testServiceName, ':olderThan' => time() - 86400]);
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $staleOrder) {
         releaseDiscountCode($staleOrder['discount_code'], $staleOrder['id_user']);
     }
-    $stmt = $pdo->prepare("DELETE FROM invoice WHERE Status IN ('unpaid', 'Unsuccessful') AND name_product != :mp11 AND CAST(time_sell AS UNSIGNED) < :olderThan");
+    $stmt = $pdo->prepare("DELETE FROM invoice WHERE Status IN ('unpaid', 'Unsuccessful') AND name_product != :mp11 AND CAST(time_sell AS UNSIGNED) < :olderThan AND $pendingDelivery");
     $stmt->execute([':mp11' => $testServiceName, ':olderThan' => time() - 86400]);
     $countunpiadorder = $stmt->rowCount();
-    $stmt = $pdo->prepare("DELETE FROM invoice WHERE Status IN ('disabled', 'disabledn', 'disablebyadmin') AND name_product != :mp12");
+    $stmt = $pdo->prepare("DELETE FROM invoice WHERE Status IN ('disabled', 'disabledn', 'disablebyadmin') AND $pendingDelivery AND name_product != :mp12");
     $stmt->execute([':mp12' => $testServiceName]);
     $countdisableorder = $stmt->rowCount();
-    $stmt = $pdo->prepare("DELETE FROM invoice WHERE Status = 'removebyadmin'");
+    $stmt = $pdo->prepare("DELETE FROM invoice WHERE Status = 'removebyadmin' AND $pendingDelivery");
     $stmt->execute();
     $countremoveadminorder = $stmt->rowCount();
-    $stmt = $pdo->prepare("DELETE FROM invoice WHERE Status IN ('disabled', 'disabledn', 'disablebyadmin') AND name_product = :mp13");
+    $stmt = $pdo->prepare("DELETE FROM invoice WHERE Status IN ('disabled', 'disabledn', 'disablebyadmin') AND $pendingDelivery AND name_product = :mp13");
     $stmt->execute([':mp13' => $testServiceName]);
     $countdisableordtester = $stmt->rowCount();
-    $stmt = $pdo->prepare("DELETE FROM invoice WHERE Status = 'removebyuser'");
+    $stmt = $pdo->prepare("DELETE FROM invoice WHERE Status = 'removebyuser' AND $pendingDelivery");
     $stmt->execute();
     $countremoveuserorder = $stmt->rowCount();
-    $stmt = $pdo->prepare("DELETE FROM invoice WHERE Status IN ('removeTime', 'removevolume')");
+    $stmt = $pdo->prepare("DELETE FROM invoice WHERE Status IN ('removeTime', 'removevolume') AND $pendingDelivery");
     $stmt->execute();
     $countexpiredorder = $stmt->rowCount();
     $stmt = $pdo->prepare("DELETE FROM payment_report WHERE payment_Status = 'expire'");
@@ -7902,7 +7937,7 @@ elseif ($text == $textbotlang['keyboard']['hidePanelForUser'] && $adminrulecheck
     }
 } elseif (preg_match('/removeresid_(\w+)/', $datain, $dataget)) {
     $idorder = $dataget[1];
-    $stmt = $pdo->prepare("DELETE FROM payment_report WHERE id_order = :id_order");
+    $stmt = $pdo->prepare("DELETE FROM payment_report WHERE id_order = :id_order AND payment_Status = 'waiting'");
     $stmt->bindParam(':id_order', $idorder, PDO::PARAM_STR);
     $stmt->execute();
     sendmessage($from_id, $textbotlang['Admin']['Payment']['receiptDeleted'], null, 'HTML');

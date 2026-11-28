@@ -182,20 +182,14 @@ if (!claimPaymentPaid($Payment_report['id_order']))
     return;
 $textbotlang = languagechange();
 try {
-    DirectPayment($data_order_id, "../images.jpg");
+    if (!DirectPayment($data_order_id, "../images.jpg")) {
+        return;
+    }
 } catch (Throwable $directPaymentError) {
     error_log("DirectPayment failed for order {$data_order_id}: " . $directPaymentError->getMessage());
     return;
 }
-$pricecashback = config_get('pay', "chashbackiranpay2");
 $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
-if ($pricecashback != "0") {
-    $result_cashback = ($Payment_report['price'] * $pricecashback) / 100;
-    addBalance($Balance_id['id'], $result_cashback);
-    $pricecashback = number_format($pricecashback);
-    $text_report = sprintf($textbotlang['paymentGateway']['giftReport'], $result_cashback);
-    sendmessage($Balance_id['id'], $text_report, null, 'HTML');
-}
 $paymentreports = config_get('topic', "paymentreport");
 $text_reportpayment = sprintf($textbotlang['paymentGateway']['reportTronado'], $Balance_id['username'], $Balance_id['id'], $price);
 $database = json_encode($response);

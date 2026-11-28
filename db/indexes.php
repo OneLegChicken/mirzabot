@@ -10,6 +10,7 @@ return [
     ['payment_report', 'idx_payreport_id_user', '`id_user`(100)'],
     ['payment_report', 'idx_payreport_id_order', '`id_order`'],
     ['payment_report', 'idx_payreport_status', '`payment_Status`(100)'],
+    ['payment_report', 'idx_payreport_delivery_invoice', '`delivery_invoice_id`'],
     ['marzban_panel', 'idx_panel_name', '`name_panel`(150)'],
     ['marzban_panel', 'idx_panel_code', '`code_panel`(100)'],
     ['product', 'idx_product_code', '`code_product`(50)'],

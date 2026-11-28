@@ -19,7 +19,13 @@ return [
         gross_amount BIGINT NOT NULL DEFAULT 0,
         order_type VARCHAR(20) NULL,
         fulfillment_status VARCHAR(16) NULL,
-        receipt_file_id VARCHAR(512) NULL
+        receipt_file_id VARCHAR(512) NULL,
+        delivery_target_id VARCHAR(200) NULL,
+        delivery_invoice_id VARCHAR(200) NULL,
+        delivery_wallet_delta BIGINT NULL,
+        delivery_order_amount BIGINT NULL,
+        delivery_reason VARCHAR(32) NULL,
+        delivery_updated_at BIGINT UNSIGNED NULL
         SQL,
     'ensureUtf8mb4' => true,
     'columns' => [
@@ -33,5 +39,11 @@ return [
         ['order_type', null, 'VARCHAR(20) NULL'],
         ['fulfillment_status', null, 'VARCHAR(16) NULL'],
         ['receipt_file_id', null, 'VARCHAR(512) NULL'],
+        ['delivery_target_id', null, 'VARCHAR(200) NULL'],
+        ['delivery_invoice_id', null, 'VARCHAR(200) NULL'],
+        ['delivery_wallet_delta', null, 'BIGINT NULL'],
+        ['delivery_order_amount', null, 'BIGINT NULL'],
+        ['delivery_reason', null, 'VARCHAR(32) NULL'],
+        ['delivery_updated_at', null, 'BIGINT UNSIGNED NULL'],
     ],
 ];

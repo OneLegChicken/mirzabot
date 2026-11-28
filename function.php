@@ -1,6 +1,7 @@
 <?php
 require_once 'vendor/autoload.php';
 require 'config.php';
+require_once __DIR__ . '/payment_delivery.php';
 ini_set('error_log', 'error_log');
 
 const MIN_PHP_VERSION = PHP_VERSION_ID >= 80500 ? '8.5.4' : '8.4.27';
@@ -1201,8 +1202,8 @@ function admin_order_price(array $owner, array $product): int
 function cancelPendingGatewayOrders($id_user): void
 {
     global $pdo;
-    $pendingInvoice = "id_user = ? AND Status = 'unpaid' AND NOT EXISTS (SELECT 1 FROM payment_report pr WHERE pr.id_order = invoice.id_payment AND pr.payment_Status IN ('Unpaid', 'waiting'))";
-    $pendingService = "id_user = ? AND status = 'unpaid' AND NOT EXISTS (SELECT 1 FROM payment_report pr WHERE pr.id_order = service_other.id_payment AND pr.payment_Status IN ('Unpaid', 'waiting'))";
+    $pendingInvoice = "id_user = ? AND Status = 'unpaid' AND NOT EXISTS (SELECT 1 FROM payment_report pr WHERE pr.id_order = invoice.id_payment AND pr.payment_Status IN ('Unpaid', 'waiting', 'paid'))";
+    $pendingService = "id_user = ? AND status = 'unpaid' AND NOT EXISTS (SELECT 1 FROM payment_report pr WHERE pr.id_order = service_other.id_payment AND pr.payment_Status IN ('Unpaid', 'waiting', 'paid'))";
     $stmt = $pdo->prepare("SELECT discount_code FROM invoice WHERE $pendingInvoice AND discount_code IS NOT NULL AND discount_code != ''");
     $stmt->execute([$id_user]);
     foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $code) {
@@ -1223,40 +1224,57 @@ function cancelPendingGatewayOrders($id_user): void
     clearSelectCache('invoice');
     clearSelectCache('service_other');
 }
-function linkPaymentToOrder(string $order_id, $user): void
+function linkPaymentToOrder(string $order_id, $user): bool
 {
     global $pdo;
-    $orderType = 'topup';
-    if ($user['step'] == "get_step_payment_buy") {
-        $orderType = 'buy';
-        update("invoice", "id_payment", $order_id, "id_invoice", $user['Processing_value_one']);
-        step('home', $user['id']);
-    } elseif ($user['step'] == "get_step_payment_service") {
-        $order = select("service_other", "type", "id", $user['Processing_value_one'], "select");
-        $orderType = $order['type'] ?? 'service';
-        update("service_other", "id_payment", $order_id, "id", $user['Processing_value_one']);
-        step('home', $user['id']);
-    }
+    $type = 'topup';
+    $targetId = null;
+    $invoiceId = null;
+    $pdo->beginTransaction();
     try {
-        $pdo->prepare("UPDATE payment_report SET order_type = ? WHERE id_order = ? AND id_user = ?")
-            ->execute([$orderType, $order_id, $user['id']]);
+        $stmt = $pdo->prepare("SELECT id FROM payment_report WHERE id_order = ? AND id_user = ? AND payment_Status = 'Unpaid' FOR UPDATE");
+        $stmt->execute([$order_id, $user['id']]);
+        $paymentId = $stmt->fetchColumn();
+        if (!$paymentId) {
+            return false;
+        }
+        if (in_array($user['step'], ['get_step_payment_buy', 'get_step_payment_service'], true)) {
+            $purchase = $user['step'] === 'get_step_payment_buy';
+            $table = $purchase ? 'invoice' : 'service_other';
+            $key = $purchase ? 'id_invoice' : 'id';
+            $stmt = $pdo->prepare("SELECT * FROM $table WHERE $key = ? AND id_user = ? AND Status = 'unpaid' FOR UPDATE");
+            $stmt->execute([$user['Processing_value_one'], $user['id']]);
+            $order = $stmt->fetch(PDO::FETCH_ASSOC);
+            if (!$order) {
+                return false;
+            }
+            if (!empty($order['id_payment'])) {
+                $prior = $pdo->prepare("SELECT payment_Status FROM payment_report WHERE id_order = ? FOR UPDATE");
+                $prior->execute([$order['id_payment']]);
+                if (in_array($prior->fetchColumn(), ['paid', 'waiting', 'Unpaid'], true)) {
+                    return false;
+                }
+            }
+            $type = $purchase ? 'buy' : $order['type'];
+            $targetId = $order[$key];
+            $invoiceId = $purchase ? $targetId : (json_decode($order['value'], true)['id_invoice'] ?? null);
+            $pdo->prepare("UPDATE $table SET id_payment = ? WHERE $key = ?")->execute([$order_id, $targetId]);
+        }
+        $pdo->prepare("UPDATE payment_report SET order_type = ?, delivery_target_id = ?, delivery_invoice_id = ? WHERE id = ?")
+            ->execute([$type, $targetId, $invoiceId, $paymentId]);
+        $pdo->commit();
         clearSelectCache('payment_report');
-    } catch (PDOException $e) {
-        error_log('Could not record the order type for payment tracking.');
+        clearSelectCache('invoice');
+        clearSelectCache('service_other');
+    } finally {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
     }
-}
-
-function recordPaymentFulfillment(array $payment, string $status, ?string $orderType = null): void
-{
-    global $pdo;
-    try {
-        $pdo->prepare("UPDATE payment_report SET fulfillment_status = ?, order_type = COALESCE(order_type, ?)
-            WHERE id = ? AND payment_Status = 'paid'")
-            ->execute([$status, $orderType, $payment['id']]);
-        clearSelectCache('payment_report');
-    } catch (PDOException $e) {
-        error_log('Could not record the service delivery status for payment tracking.');
+    if ($targetId !== null) {
+        step('home', $user['id']);
     }
+    return true;
 }
 
 function paymentOrder($order_id): array
@@ -1269,86 +1287,91 @@ function paymentOrder($order_id): array
 function claimPaymentPaid($order_id)
 {
     global $pdo;
-    $stmt = $pdo->prepare("UPDATE payment_report SET payment_Status = 'paid', fulfillment_status = 'pending' WHERE id_order = :id_order AND payment_Status <> 'paid' AND COALESCE(Payment_Method, '') <> 'DigiPay credit'");
+    $stmt = $pdo->prepare("UPDATE payment_report SET payment_Status = 'paid', fulfillment_status = 'queued', delivery_updated_at = UNIX_TIMESTAMP() WHERE id_order = :id_order AND payment_Status <> 'paid' AND COALESCE(Payment_Method, '') <> 'DigiPay credit'");
     $stmt->bindValue(':id_order', $order_id);
     $stmt->execute();
     clearSelectCache('payment_report');
     return $stmt->rowCount() >= 1;
 }
 
-function DirectPayment($order_id, $image = 'images.jpg')
+function DirectPayment($order_id, $image = 'images.jpg', bool $retry = false): bool
+{
+    global $pdo, $textbotlang;
+    $payment = select('payment_report', '*', 'id_order', $order_id, 'select');
+    if (!$payment || $payment['payment_Status'] !== 'paid' || $payment['fulfillment_status'] !== 'queued') {
+        return false;
+    }
+    $id = (int) $payment['id'];
+    if (!paymentDeliveryLock($pdo, $id)) {
+        return false;
+    }
+    try {
+        $context = preparePaymentDelivery($pdo, $id, $textbotlang);
+        if ($context !== null && fulfillPreparedPayment($context, $image, $retry)) {
+            return true;
+        }
+    } catch (Throwable $e) {
+        paymentDeliveryNote($pdo, $id, 'processing', 'review', 'interrupted');
+        paymentDeliveryNote($pdo, $id, 'queued', 'queued', 'preparation_failed');
+        error_log('Payment delivery interrupted for payment record ' . $id);
+        $current = select('payment_report', 'fulfillment_status', 'id', $id, 'select');
+        if (in_array($current['fulfillment_status'] ?? null, ['fulfilled', 'wallet_refunded'], true)) {
+            return true;
+        }
+    } finally {
+        releasePaymentDeliveryLock($pdo, $id);
+    }
+    if (!$retry) {
+        $tracking = $textbotlang['users']['orderTracking'];
+        $markup = json_encode(['inline_keyboard' => [[
+            ['text' => $tracking['button'], 'callback_data' => 'trackpay:' . $id, 'style' => 'primary'],
+        ]]]);
+        sendmessage($payment['id_user'], $tracking['deliveryReview'], $markup, 'HTML');
+    }
+    return false;
+}
+
+function paymentDeliveryPanelFailure(PDO $pdo, array $payment, $result): bool
+{
+    if (is_array($result) && ($result['delivery_safe_retry'] ?? false) === true
+        && settlePaymentDelivery($pdo, $payment, 'queued')) {
+        return false;
+    }
+    paymentDeliveryNote($pdo, (int) $payment['id'], 'processing', 'review', 'panel_outcome');
+    return false;
+}
+
+function fulfillPreparedPayment(array $context, string $image, bool $retry): bool
 {
     global $pdo, $ManagePanel, $textbotlang, $keyboardextendfnished, $keyboard, $Confirm_pay, $from_id, $message_id;
+    $Payment_report = $context['payment'];
+    $Balance_id = $context['buyer'];
+    $orderType = $context['type'];
+    $orderPrice = $context['order_price'];
+    $get_invoice = $nameloc = $context['invoice'];
+    $service_order = $context['change'];
+    $serviceParams = $context['params'];
+    $marzban_list_get = $context['panel'];
+    if ($context['status'] === 'wallet_refunded') {
+        sendmessage($Balance_id['id'], $textbotlang['users']['Balance']['notEnoughBalance'], null, 'HTML');
+        sendmessage($Balance_id['id'], sprintf($textbotlang['users']['Balance']['addedNotice5'], number_format((int) $Payment_report['price'])), $keyboard, 'HTML');
+        return true;
+    }
     $buyreport = config_get('topic', "buyreport");
     $admin_ids = select("admin", "id_admin", null, null, "FETCH_COLUMN");
     $otherservice = config_get('topic', "otherservice");
     $otherreport = config_get('topic', "otherreport");
-    $errorreport = config_get('topic', "errorreport");
     $porsantreport = config_get('topic', "porsantreport");
     $setting = config_all('setting');
-    $Payment_report = select("payment_report", "*", "id_order", $order_id, "select");
     $format_price_cart = number_format($Payment_report['price']);
-    $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
-    $linkedOrder = paymentOrder($Payment_report['id_order']);
-    $get_invoice = $linkedOrder['invoice'];
-    $service_order = $linkedOrder['service'];
-    if (($get_invoice && $get_invoice['Status'] == "active") || (!$get_invoice && $service_order && $service_order['status'] == "paid")) {
-        addBalance($Balance_id['id'], intval($Payment_report['price']));
-        recordPaymentFulfillment($Payment_report, 'wallet_credited', $get_invoice ? 'buy' : $service_order['type']);
-        sendmessage($Balance_id['id'], sprintf($textbotlang['users']['Balance']['addedNotice5'], number_format(intval($Payment_report['price']))), $keyboard, 'HTML');
-        return;
+    if (!$retry) {
+        $pdo->prepare("UPDATE user SET Processing_value = '0', Processing_value_one = '0', Processing_value_tow = '0', Processing_value_four = '0' WHERE id = ?")
+            ->execute([$Balance_id['id']]);
+        clearSelectCache('user');
     }
-    $orderType = "topup";
-    $orderPrice = 0;
-    if ($get_invoice) {
-        $orderType = "buy";
-        $orderPrice = intval($get_invoice['price_product']);
-    } elseif ($service_order && in_array($service_order['type'], ['extend_user', 'extra_user', 'extra_time_user'], true)) {
-        $orderType = $service_order['type'];
-        $orderPrice = intval($service_order['price']);
-        $serviceParams = json_decode($service_order['value'] ?? '', true) ?: [];
-        $nameloc = select("invoice", "*", "username", $service_order['username'], "select");
-    }
-    if ($orderType != "topup") {
-        $paidAmount = intval($Payment_report['price']);
-        $walletPortion = max(0, $orderPrice - $paidAmount);
-        addBalance($Balance_id['id'], $paidAmount - $orderPrice);
-        if ($walletPortion > 0 && !deductBalance($Balance_id, $walletPortion)) {
-            addBalance($Balance_id['id'], min($paidAmount, $orderPrice));
-            recordPaymentFulfillment($Payment_report, 'wallet_refunded', $orderType);
-            if ($orderType != "buy") {
-                update("service_other", "status", "failed", "id", $service_order['id']);
-                if (!empty($serviceParams['discount_code'])) {
-                    releaseDiscountCode($serviceParams['discount_code'], $Balance_id['id']);
-                }
-            } elseif (!empty($get_invoice['discount_code'])) {
-                releaseDiscountCode($get_invoice['discount_code'], $Balance_id['id']);
-                $pdo->prepare("UPDATE invoice SET discount_code = NULL WHERE id_invoice = ?")->execute([$get_invoice['id_invoice']]);
-            }
-            sendmessage($Balance_id['id'], $textbotlang['users']['Balance']['notEnoughBalance'], null, 'HTML');
-            sendmessage($Balance_id['id'], sprintf($textbotlang['users']['Balance']['addedNotice5'], number_format(min($paidAmount, $orderPrice))), $keyboard, 'HTML');
-            return;
-        }
-    }
-    $stmtReset = $pdo->prepare("UPDATE user SET Processing_value = '0', Processing_value_one = '0', Processing_value_tow = '0', Processing_value_four = '0' WHERE id = ?");
-    $stmtReset->execute([$Balance_id['id']]);
-    clearSelectCache('user');
     if ($orderType == "buy") {
-        $stmt = $pdo->prepare("SELECT * FROM product WHERE name_product = :name_product AND (Location = :Service_location  or Location = '/all')");
-        $stmt->bindParam(':name_product', $get_invoice['name_product'], PDO::PARAM_STR);
-        $stmt->bindParam(':Service_location', $get_invoice['Service_location'], PDO::PARAM_STR);
-        $stmt->execute();
-        $info_product = $stmt->fetch(PDO::FETCH_ASSOC);
-        if ($get_invoice['name_product'] == $textbotlang['users']['customSellVolume']['btnVolume'] || $get_invoice['name_product'] == $textbotlang['users']['customSellVolume']['btnService']) {
-            $info_product['data_limit_reset'] = "no_reset";
-            $info_product['Volume_constraint'] = $get_invoice['Volume'];
-            $info_product['name_product'] = $textbotlang['users']['customSellVolume']['title'];
-            $info_product['code_product'] = "customvolume";
-            $info_product['Service_time'] = $get_invoice['Service_time'];
-            $info_product['price_product'] = $get_invoice['price_product'];
-        }
+        $info_product = $context['product'];
         $username_ac = $get_invoice['username'];
-        $marzban_list_get = select("marzban_panel", "*", "name_panel", $get_invoice['Service_location'], "select");
         $date = strtotime("+" . $get_invoice['Service_time'] . "days");
         if (intval($get_invoice['Service_time']) == 0) {
             $timestamp = 0;
@@ -1362,38 +1385,14 @@ function DirectPayment($order_id, $image = 'images.jpg')
             'username' => $Balance_id['username'],
             'type' => 'buy'
         );
-        $invoiceStatusBefore = $get_invoice['Status'] ?? null;
-        $claimInvoice = $pdo->prepare("UPDATE invoice SET Status = 'active' WHERE id_invoice = ? AND Status <> 'active'");
-        $claimInvoice->execute([$get_invoice['id_invoice']]);
-        clearSelectCache('invoice');
-        if ($claimInvoice->rowCount() === 0) {
-            addBalance($Balance_id['id'], $orderPrice);
-            recordPaymentFulfillment($Payment_report, 'wallet_refunded', $orderType);
-            sendmessage($Balance_id['id'], sprintf($textbotlang['users']['Balance']['addedNotice5'], number_format($orderPrice)), $keyboard, 'HTML');
-            return;
-        }
         $dataoutput = $ManagePanel->createUser($marzban_list_get['name_panel'], $info_product['code_product'], $username_ac, $datac, $get_invoice['id_invoice']);
         if (!is_array($dataoutput) || empty($dataoutput['username'])) {
-            update("invoice", "Status", $invoiceStatusBefore, "id_invoice", $get_invoice['id_invoice']);
-            $dataoutput['msg'] = json_encode($dataoutput['msg'] ?? $dataoutput ?? 'unknown error');
-            addBalance($Balance_id['id'], $orderPrice);
-            recordPaymentFulfillment($Payment_report, 'wallet_refunded', $orderType);
-            if (!empty($get_invoice['discount_code'])) {
-                releaseDiscountCode($get_invoice['discount_code'], $Balance_id['id']);
-                $pdo->prepare("UPDATE invoice SET discount_code = NULL WHERE id_invoice = ?")->execute([$get_invoice['id_invoice']]);
-            }
-            sendmessage($Balance_id['id'], $textbotlang['users']['sell']['errorConfig'], $keyboard, 'HTML');
-            sendmessage($Balance_id['id'], sprintf($textbotlang['users']['Balance']['refundCreateFailed'], number_format($orderPrice)), $keyboard, 'HTML');
-            $texterros = sprintf($textbotlang['Admin']['reportgroup']['errorConfigCreate'], $dataoutput['msg'], $Balance_id['id'], $Balance_id['username'], $marzban_list_get['name_panel']);
-            if (strlen($setting['Channel_Report']) > 0) {
-                telegram('sendmessage', [
-                    'chat_id' => $setting['Channel_Report'],
-                    'message_thread_id' => $errorreport,
-                    'text' => $texterros,
-                    'parse_mode' => "HTML"
-                ]);
-            }
-            return;
+            return paymentDeliveryPanelFailure($pdo, $Payment_report, $dataoutput);
+        }
+        $manualInfo = in_array($marzban_list_get['type'], ['Manualsale', 'ibsng', 'mikrotik'], true)
+            ? (string) ($dataoutput['subscription_url'] ?? '') : null;
+        if (!settlePaymentDelivery($pdo, $Payment_report, 'fulfilled', $manualInfo)) {
+            throw new RuntimeException('Could not complete delivered purchase');
         }
         $Shoppinginfo = json_encode([
             'inline_keyboard' => [
@@ -1425,9 +1424,7 @@ function DirectPayment($order_id, $image = 'images.jpg')
         $textcreatuser = str_replace('{links2}', "{$output_config_link}", $textcreatuser);
         if ($marzban_list_get['type'] == "Manualsale" || $marzban_list_get['type'] == "ibsng" || $marzban_list_get['type'] == "mikrotik") {
             $textcreatuser = str_replace('{password}', $dataoutput['subscription_url'], $textcreatuser);
-            update("invoice", "user_info", $dataoutput['subscription_url'], "id_invoice", $get_invoice['id_invoice']);
         }
-        recordPaymentFulfillment($Payment_report, 'fulfilled', $orderType);
         sendMessageService($marzban_list_get, $dataoutput['configs'], $output_config_link, $dataoutput['username'], $Shoppinginfo, $textcreatuser, $get_invoice['id_invoice'], $get_invoice['id_user'], $image, wireguard: $dataoutput['wireguard'] ?? []);
         if (!empty($get_invoice['discount_code'])) {
             $text_report = sprintf($textbotlang['Admin']['reportgroup']['discountCodeUsed'], $Balance_id['username'], $Balance_id['id'], $get_invoice['discount_code']);
@@ -1535,60 +1532,26 @@ function DirectPayment($order_id, $image = 'images.jpg')
             update("user", "score", $scorenew, "id", $Balance_id['id']);
         }
         if ($Payment_report['Payment_Method'] == "cart to cart" or $Payment_report['Payment_Method'] == "arze digital offline") {
-            update("invoice", "Status", "active", "id_invoice", $get_invoice['id_invoice']);
             $textconfrom = sprintf($textbotlang['Admin']['reportgroup']['paymentConfirmedService'], $username_ac, $get_invoice['Service_location'], $Balance_id['id'], $Payment_report['id_order'], $Balance_id['username'], $Balance_id['Balance'], $format_price_cart, $Payment_report['dec_not_confirmed']);
-            if (!isTelegramChatIdEmpty($from_id) && intval($message_id) != 0) {
+            if (!$retry && !isTelegramChatIdEmpty($from_id) && intval($message_id) != 0) {
                 Editmessagetext($from_id, $message_id, $textconfrom, $Confirm_pay);
             }
         }
     } elseif ($orderType == "extend_user") {
         $balanceformatsell = number_format(select("user", "Balance", "id", $Balance_id['id'], "select")['Balance'], 0);
         $usernamepanel = $service_order['username'];
-        $codeproduct = $serviceParams['code_product'] ?? null;
-        $marzban_list_get = select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select");
-        if ($codeproduct == "custom_volume") {
-            $prodcut['code_product'] = "custom_volume";
-            $prodcut['name_product'] = $nameloc['name_product'];
-            $prodcut['price_product'] = $service_order['price'];
-            $prodcut['Service_time'] = $serviceParams['Service_time'];
-            $prodcut['Volume_constraint'] = $serviceParams['volumebuy'];
-        } else {
-            $stmt = $pdo->prepare("SELECT * FROM product WHERE (Location = :mp2 OR Location = '/all') AND agent= :mp3 AND code_product = :mp4");
-            $stmt->execute([':mp2' => $nameloc['Service_location'], ':mp3' => $Balance_id['agent'], ':mp4' => $codeproduct]);
-            $prodcut = $stmt->fetch(PDO::FETCH_ASSOC);
+        $prodcut = $context['product'];
+        $extend = $ManagePanel->extend($marzban_list_get['Methodextend'], $prodcut['Volume_constraint'], $prodcut['Service_time'], $nameloc['username'], $prodcut['code_product'], $marzban_list_get['code_panel'], $nameloc);
+        if (empty($extend['status'])) {
+            return paymentDeliveryPanelFailure($pdo, $Payment_report, $extend);
         }
-        if ($nameloc['name_product'] == $textbotlang['common']['labels']['testServiceFn']) {
-            update("invoice", "name_product", $prodcut['name_product'], "id_invoice", $nameloc['id_invoice']);
-            update("invoice", "price_product", $prodcut['price_product'], "id_invoice", $nameloc['id_invoice']);
+        $trialName = $textbotlang['common']['labels']['testServiceFn'];
+        $trialUpgrade = $nameloc['name_product'] === $trialName
+            ? ['name' => $prodcut['name_product'], 'price' => $prodcut['price_product'], 'trial' => $trialName]
+            : null;
+        if (!settlePaymentDelivery($pdo, $Payment_report, 'fulfilled', $extend, $trialUpgrade)) {
+            throw new RuntimeException('Could not complete delivered service change');
         }
-        $extend = $ManagePanel->extend($marzban_list_get['Methodextend'], $prodcut['Volume_constraint'], $prodcut['Service_time'], $nameloc['username'], $prodcut['code_product'], $marzban_list_get['code_panel']);
-        if ($extend['status'] == false) {
-            update("service_other", "output", json_encode($extend), "id", $service_order['id']);
-            update("service_other", "status", "failed", "id", $service_order['id']);
-            addBalance($Balance_id['id'], $orderPrice);
-            recordPaymentFulfillment($Payment_report, 'wallet_refunded', $orderType);
-            if (!empty($serviceParams['discount_code'])) {
-                releaseDiscountCode($serviceParams['discount_code'], $Balance_id['id']);
-            }
-            sendmessage($Balance_id['id'], $textbotlang['users']['sell']['errorConfig'], $keyboard, 'HTML');
-            sendmessage($Balance_id['id'], sprintf($textbotlang['users']['Balance']['refundRenewFailed'], number_format($orderPrice)), $keyboard, 'HTML');
-            $extend['msg'] = json_encode($extend['msg']);
-            $textreports = sprintf($textbotlang['Admin']['reportgroup']['errorRenewServiceFn'], $marzban_list_get['name_panel'], $nameloc['username'], $extend['msg']);
-            sendmessage($nameloc['id_user'], $textbotlang['users']['extend']['errorSupport'], null, 'HTML');
-            if (strlen($setting['Channel_Report']) > 0) {
-                telegram('sendmessage', [
-                    'chat_id' => $setting['Channel_Report'],
-                    'message_thread_id' => $errorreport,
-                    'text' => $textreports,
-                    'parse_mode' => "HTML"
-                ]);
-            }
-            return;
-        }
-
-        update("service_other", "output", json_encode($extend), "id", $service_order['id']);
-        update("service_other", "status", "paid", "id", $service_order['id']);
-        recordPaymentFulfillment($Payment_report, 'fulfilled', $orderType);
         if (!empty($serviceParams['discount_code'])) {
             $text_report = sprintf($textbotlang['Admin']['reportgroup']['discountCodeUsedFn'], $Balance_id['username'], $Balance_id['id'], $serviceParams['discount_code']);
             if (strlen($setting['Channel_Report']) > 0) {
@@ -1637,41 +1600,23 @@ function DirectPayment($order_id, $image = 'images.jpg')
                 'parse_mode' => "HTML"
             ]);
         }
-        update("invoice", "Status", "active", "id_invoice", $nameloc['id_invoice']);
         if ($Payment_report['Payment_Method'] == "cart to cart" or $Payment_report['Payment_Method'] == "arze digital offline") {
 
             $textconfrom = sprintf($textbotlang['Admin']['reportgroup']['paymentConfirmedRenew'], $usernamepanel, $prodcut['name_product'], $nameloc['Service_location'], $Balance_id['id'], $Payment_report['id_order'], $Balance_id['username'], $Balance_id['Balance'], $format_price_cart, $Payment_report['dec_not_confirmed']);
-            if (!isTelegramChatIdEmpty($from_id) && intval($message_id) != 0) {
+            if (!$retry && !isTelegramChatIdEmpty($from_id) && intval($message_id) != 0) {
                 Editmessagetext($from_id, $message_id, $textconfrom, $Confirm_pay);
             }
         }
     } elseif ($orderType == "extra_user") {
         $usernamepanel = $service_order['username'];
         $volume = $serviceParams['volume_value'] ?? 0;
-        $marzban_list_get = select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select");
-        $extra_volume = $ManagePanel->extra_volume($nameloc['username'], $marzban_list_get['code_panel'], $volume);
-        if ($extra_volume['status'] == false) {
-            update("service_other", "output", json_encode($extra_volume), "id", $service_order['id']);
-            update("service_other", "status", "failed", "id", $service_order['id']);
-            addBalance($Balance_id['id'], $orderPrice);
-            recordPaymentFulfillment($Payment_report, 'wallet_refunded', $orderType);
-            sendmessage($Balance_id['id'], sprintf($textbotlang['users']['Balance']['addedNotice5'], number_format($orderPrice)), null, 'HTML');
-            $extra_volume['msg'] = json_encode($extra_volume['msg']);
-            $textreports = sprintf($textbotlang['Admin']['reportgroup']['errorExtraVolumeFn'], $marzban_list_get['name_panel'], $nameloc['username'], $extra_volume['msg']);
-            sendmessage($nameloc['id_user'], $textbotlang['users']['extraVolume']['serviceError'], null, 'HTML');
-            if (strlen($setting['Channel_Report']) > 0) {
-                telegram('sendmessage', [
-                    'chat_id' => $setting['Channel_Report'],
-                    'message_thread_id' => $errorreport,
-                    'text' => $textreports,
-                    'parse_mode' => "HTML"
-                ]);
-            }
-            return;
+        $extra_volume = $ManagePanel->extra_volume($nameloc['username'], $marzban_list_get['code_panel'], $volume, $nameloc);
+        if (empty($extra_volume['status'])) {
+            return paymentDeliveryPanelFailure($pdo, $Payment_report, $extra_volume);
         }
-        update("service_other", "output", json_encode($extra_volume), "id", $service_order['id']);
-        update("service_other", "status", "paid", "id", $service_order['id']);
-        recordPaymentFulfillment($Payment_report, 'fulfilled', $orderType);
+        if (!settlePaymentDelivery($pdo, $Payment_report, 'fulfilled', $extra_volume)) {
+            throw new RuntimeException('Could not complete delivered service change');
+        }
         $keyboardextrafnished = json_encode([
             'inline_keyboard' => [
                 [
@@ -1690,11 +1635,10 @@ function DirectPayment($order_id, $image = 'images.jpg')
         $volumes = $volume;
         if ($Payment_report['Payment_Method'] == "cart to cart") {
             $textconfrom = sprintf($textbotlang['Admin']['reportgroup']['paymentConfirmedExtraVolume'], $volumes, $usernamepanel, $Balance_id['id'], $Payment_report['id_order'], $Balance_id['username'], $Balance_id['Balance'], $format_price_cart);
-            if (!isTelegramChatIdEmpty($from_id) && intval($message_id) != 0) {
+            if (!$retry && !isTelegramChatIdEmpty($from_id) && intval($message_id) != 0) {
                 Editmessagetext($from_id, $message_id, $textconfrom, $Confirm_pay);
             }
         }
-        update("invoice", "Status", "active", "id_invoice", $nameloc['id_invoice']);
         $text_report = sprintf($textbotlang['Admin']['reportgroup']['extraVolumeFn'], $Balance_id['id'], $volumes, $Payment_report['price'], $usernamepanel, $Balance_id['Balance']);
         if (strlen($setting['Channel_Report']) > 0) {
             telegram('sendmessage', [
@@ -1707,30 +1651,13 @@ function DirectPayment($order_id, $image = 'images.jpg')
     } elseif ($orderType == "extra_time_user") {
         $usernamepanel = $service_order['username'];
         $tmieextra = $serviceParams['day'] ?? 0;
-        $marzban_list_get = select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select");
-        $extra_time = $ManagePanel->extra_time($nameloc['username'], $marzban_list_get['code_panel'], $tmieextra);
-        if ($extra_time['status'] == false) {
-            update("service_other", "output", json_encode($extra_time), "id", $service_order['id']);
-            update("service_other", "status", "failed", "id", $service_order['id']);
-            addBalance($Balance_id['id'], $orderPrice);
-            recordPaymentFulfillment($Payment_report, 'wallet_refunded', $orderType);
-            sendmessage($Balance_id['id'], sprintf($textbotlang['users']['Balance']['addedNotice5'], number_format($orderPrice)), null, 'HTML');
-            $extra_time['msg'] = json_encode($extra_time['msg']);
-            $textreports = sprintf($textbotlang['Admin']['reportgroup']['errorExtraTimeFn'], $marzban_list_get['name_panel'], $nameloc['username'], $extra_time['msg']);
-            sendmessage($Balance_id['id'], $textbotlang['users']['extraVolume']['serviceError'], null, 'HTML');
-            if (strlen($setting['Channel_Report']) > 0) {
-                telegram('sendmessage', [
-                    'chat_id' => $setting['Channel_Report'],
-                    'message_thread_id' => $errorreport,
-                    'text' => $textreports,
-                    'parse_mode' => "HTML"
-                ]);
-            }
-            return;
+        $extra_time = $ManagePanel->extra_time($nameloc['username'], $marzban_list_get['code_panel'], $tmieextra, $nameloc);
+        if (empty($extra_time['status'])) {
+            return paymentDeliveryPanelFailure($pdo, $Payment_report, $extra_time);
         }
-        update("service_other", "output", json_encode($extra_time), "id", $service_order['id']);
-        update("service_other", "status", "paid", "id", $service_order['id']);
-        recordPaymentFulfillment($Payment_report, 'fulfilled', $orderType);
+        if (!settlePaymentDelivery($pdo, $Payment_report, 'fulfilled', $extra_time)) {
+            throw new RuntimeException('Could not complete delivered service change');
+        }
         $keyboardextrafnished = json_encode([
             'inline_keyboard' => [
                 [
@@ -1749,11 +1676,10 @@ function DirectPayment($order_id, $image = 'images.jpg')
         $volumes = $tmieextra;
         if ($Payment_report['Payment_Method'] == "cart to cart") {
             $textconfrom = sprintf($textbotlang['Admin']['reportgroup']['paymentConfirmedExtraTime'], $volumes, $usernamepanel, $Balance_id['id'], $Payment_report['id_order'], $Balance_id['username'], $Balance_id['Balance'], $format_price_cart);
-            if (!isTelegramChatIdEmpty($from_id) && intval($message_id) != 0) {
+            if (!$retry && !isTelegramChatIdEmpty($from_id) && intval($message_id) != 0) {
                 Editmessagetext($from_id, $message_id, $textconfrom, $Confirm_pay);
             }
         }
-        update("invoice", "Status", "active", "id_invoice", $nameloc['id_invoice']);
         $text_report = sprintf($textbotlang['Admin']['reportgroup']['extraTimeFn'], $Balance_id['id'], $volumes, $Payment_report['price'], $usernamepanel);
         if (strlen($setting['Channel_Report']) > 0) {
             telegram('sendmessage', [
@@ -1763,19 +1689,17 @@ function DirectPayment($order_id, $image = 'images.jpg')
             ]);
         }
     } else {
-        addBalance($Payment_report['id_user'], intval($Payment_report['price']));
-        recordPaymentFulfillment($Payment_report, 'fulfilled', $orderType);
-        update("payment_report", "payment_Status", "paid", "id_order", $Payment_report['id_order']);
         $Payment_report['price'] = number_format($Payment_report['price'], 0);
         $format_price_cart = $Payment_report['price'];
         if ($Payment_report['Payment_Method'] == "cart to cart" or $Payment_report['Payment_Method'] == "arze digital offline") {
             $textconfrom = sprintf($textbotlang['Admin']['reportgroup']['newPaymentBalanceFn'], $Balance_id['id'], $Payment_report['id_order'], $Balance_id['username'], $format_price_cart, $Balance_id['Balance'], $Payment_report['dec_not_confirmed']);
-            if (!isTelegramChatIdEmpty($from_id) && intval($message_id) != 0) {
+            if (!$retry && !isTelegramChatIdEmpty($from_id) && intval($message_id) != 0) {
                 Editmessagetext($from_id, $message_id, $textconfrom, $Confirm_pay);
             }
         }
         sendmessage($Payment_report['id_user'], sprintf($textbotlang['users']['Balance']['chargedThanks'], $Payment_report['price'], $Payment_report['id_order']), null, 'HTML');
     }
+    return true;
 }
 function plisio($order_id, $price, $from_id)
 {

@@ -128,7 +128,8 @@ function customerOrderText(array $order, array $labels): string
                 'fulfilled' => $type . 'Ready',
                 'wallet_refunded' => 'walletRefunded',
                 'wallet_credited' => 'walletCredited',
-                'pending' => 'fulfillmentPending',
+                'pending', 'queued', 'processing' => 'fulfillmentPending',
+                'review' => 'fulfillmentReview',
                 // For older rows infer delivery only when the linked record supports it.
                 default => match (true) {
                     $order['service_status'] === 'paid' => $type . 'Ready',

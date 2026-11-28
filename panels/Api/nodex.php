@@ -23,7 +23,7 @@ function request_nodex($location, $method, $path, $body = null)
 {
     $panel = select("marzban_panel", "*", "name_panel", $location, "select");
     if (!$panel || empty($panel['url_panel']) || empty($panel['password_panel'])) {
-        return array('status' => null, 'body' => null, 'error' => 'NodeX URL or API key is missing');
+        return ['status' => null, 'body' => null, 'error' => 'NodeX URL or API key is missing', 'request_not_sent' => true];
     }
 
     $ch = curl_init(rtrim($panel['url_panel'], '/') . '/api' . $path);
@@ -45,11 +45,10 @@ function request_nodex($location, $method, $path, $body = null)
     $response = curl_exec($ch);
     if ($response === false) {
         $error = curl_error($ch);
-        curl_close($ch);
-        return array('status' => null, 'body' => null, 'error' => $error);
+        $requestNotSent = in_array(curl_errno($ch), [CURLE_COULDNT_RESOLVE_HOST, CURLE_COULDNT_CONNECT, CURLE_SSL_CACERT], true);
+        return array('status' => null, 'body' => null, 'error' => $error, 'request_not_sent' => $requestNotSent);
     }
     $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    curl_close($ch);
     return array('status' => $status, 'body' => $response);
 }
 

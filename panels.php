@@ -176,31 +176,35 @@ class ManagePanel
             return $result;
         }
     }
-    function extend($Method_extend, $new_limit, $time_day, $username, $code_product, $name_panel)
+    function extend($Method_extend, $new_limit, $time_day, $username, $code_product, $name_panel, ?array $paymentInvoice = null)
     {
         $panel = select("marzban_panel", "*", "code_panel", $name_panel, "select");
         $product = select("product", "*", "code_product", $code_product, "select");
-        $invoice = select("invoice", "*", "username", $username, "select");
+        $invoice = $paymentInvoice ?? select("invoice", "*", "username", $username, "select");
         if ($code_product == "custom_volume")
             $product = true;
         if ($panel == false || $product == false) {
             return array(
                 'status' => false,
-                'msg' => 'data not found'
+                'msg' => 'data not found',
+                'delivery_safe_retry' => true
             );
         }
-        $data_user = $this->DataUser($panel['name_panel'], $username);
+        $data_user = $this->DataUser($panel['name_panel'], $username, $paymentInvoice);
         if ($data_user['status'] == "Unsuccessful") {
             return array(
                 'status' => false,
-                'msg' => $data_user['msg']
+                'msg' => $data_user['msg'],
+                'delivery_safe_retry' => true
             );
         }
         $notifctions = json_encode(array(
             'volume' => false,
             'time' => false,
         ));
-        update("invoice", "notifctions", $notifctions, 'id_invoice', $invoice['id_invoice']);
+        if ($paymentInvoice === null) {
+            update("invoice", "notifctions", $notifctions, 'id_invoice', $invoice['id_invoice']);
+        }
         $data_limit_old = $data_user['data_limit'];
         $time_old = $data_user['expire'];
         $time_old_raw = $time_old; // real expiry, before it is clamped to "now" below
@@ -214,11 +218,13 @@ class ManagePanel
         $inbound_id = isset($panel['inboundid']) ? $panel['inboundid'] : 1;
         $inbounds = is_string($panel['inbounds']) ? json_decode($panel['inbounds']) : "{}";
         $inbounds = $product['inbounds'] != null ? json_decode($product['inbounds']) : $inbounds;
-        if ($panel['type'] != "WGDashboard") {
-            update("invoice", 'user_info', null, "username", $username);
+        if ($paymentInvoice === null) {
+            if ($panel['type'] != "WGDashboard") {
+                update("invoice", 'user_info', null, "username", $username);
+            }
+            update("invoice", 'uuid', null, "username", $username);
+            update("invoice", 'Status', "active", "username", $username);
         }
-        update("invoice", 'uuid', null, "username", $username);
-        update("invoice", 'Status', "active", "username", $username);
         $Method_extend = extendMethodKey($Method_extend);
         if ($Method_extend == "smartRenew") {
             // Renewed before the period ended: carry over the remaining volume and time.
@@ -277,14 +283,15 @@ class ManagePanel
         }
         return $extend;
     }
-    function extra_volume($username_account, $code_panel, $limit_volume_new)
+    function extra_volume($username_account, $code_panel, $limit_volume_new, ?array $paymentInvoice = null)
     {
         $panel = select("marzban_panel", "*", "code_panel", $code_panel, "select");
-        $invoice = select("invoice", "*", "username", $username_account, "select");
+        $invoice = $paymentInvoice ?? select("invoice", "*", "username", $username_account, "select");
         if ($panel == false) {
             return array(
                 'status' => false,
-                'msg' => 'data not found'
+                'msg' => 'data not found',
+                'delivery_safe_retry' => true
             );
         }
         $notif_value = json_decode($invoice['notifctions'], true);
@@ -292,23 +299,28 @@ class ManagePanel
             'volume' => false,
             'time' => $notif_value['time'],
         ));
-        update("invoice", "notifctions", $notifctions, 'id_invoice', $invoice['id_invoice']);
-        $user_info = $this->DataUser($panel['name_panel'], $username_account);
+        if ($paymentInvoice === null) {
+            update("invoice", "notifctions", $notifctions, 'id_invoice', $invoice['id_invoice']);
+        }
+        $user_info = $this->DataUser($panel['name_panel'], $username_account, $paymentInvoice);
         if ($user_info['status'] == "Unsuccessful") {
             return array(
                 'status' => false,
-                'msg' => $user_info['msg']
+                'msg' => $user_info['msg'],
+                'delivery_safe_retry' => true
             );
         }
         $old_limit_volume = $user_info['data_limit'];
         $new_limit = $limit_volume_new == 0 ? 0 : ($limit_volume_new * pow(1024, 3)) + $old_limit_volume;
         $inbound_id = isset($panel['inboundid']) ? $panel['inboundid'] : 1;
         $inbounds = is_string($panel['inbounds']) ? json_decode($panel['inbounds']) : "{}";
-        if ($panel['type'] != "WGDashboard") {
-            update("invoice", 'user_info', null, "username", $username_account);
+        if ($paymentInvoice === null) {
+            if ($panel['type'] != "WGDashboard") {
+                update("invoice", 'user_info', null, "username", $username_account);
+            }
+            update("invoice", 'uuid', null, "username", $username_account);
+            update("invoice", 'Status', "active", "username", $username_account);
         }
-        update("invoice", 'uuid', null, "username", $username_account);
-        update("invoice", 'Status', "active", "username", $username_account);
         $driver = PanelRegistry::driver($panel['type'], $this);
         if ($driver !== null && ($result = $driver->extraVolume(get_defined_vars())) !== BasePanelDriver::UNSUPPORTED) {
             return $result;
@@ -322,14 +334,15 @@ class ManagePanel
         }
         return $extra_volume;
     }
-    function extra_time($username_account, $code_panel, $limit_time_new)
+    function extra_time($username_account, $code_panel, $limit_time_new, ?array $paymentInvoice = null)
     {
         $panel = select("marzban_panel", "*", "code_panel", $code_panel, "select");
-        $invoice = select("invoice", "*", "username", $username_account, "select");
+        $invoice = $paymentInvoice ?? select("invoice", "*", "username", $username_account, "select");
         if ($panel == false) {
             return array(
                 'status' => false,
-                'msg' => 'data not found'
+                'msg' => 'data not found',
+                'delivery_safe_retry' => true
             );
         }
         $notif_value = json_decode($invoice['notifctions'], true);
@@ -337,12 +350,15 @@ class ManagePanel
             'volume' => $notif_value['volume'],
             'time' => false,
         ));
-        update("invoice", "notifctions", $notifctions, 'id_invoice', $invoice['id_invoice']);
-        $user_info = $this->DataUser($panel['name_panel'], $username_account);
+        if ($paymentInvoice === null) {
+            update("invoice", "notifctions", $notifctions, 'id_invoice', $invoice['id_invoice']);
+        }
+        $user_info = $this->DataUser($panel['name_panel'], $username_account, $paymentInvoice);
         if ($user_info['status'] == "Unsuccessful") {
             return array(
                 'status' => false,
-                'msg' => $user_info['msg']
+                'msg' => $user_info['msg'],
+                'delivery_safe_retry' => true
             );
         }
         $old_limit_time = $user_info['expire'];
@@ -350,11 +366,13 @@ class ManagePanel
         $new_limit = $limit_time_new == 0 ? 0 : $limit_time_new * 86400 + $old_limit_time;
         $inbound_id = isset($panel['inboundid']) ? $panel['inboundid'] : 1;
         $inbounds = is_string($panel['inbounds']) ? json_decode($panel['inbounds']) : "{}";
-        if ($panel['type'] != "WGDashboard") {
-            update("invoice", 'user_info', null, "username", $username_account);
+        if ($paymentInvoice === null) {
+            if ($panel['type'] != "WGDashboard") {
+                update("invoice", 'user_info', null, "username", $username_account);
+            }
+            update("invoice", 'uuid', null, "username", $username_account);
+            update("invoice", 'Status', "active", "username", $username_account);
         }
-        update("invoice", 'uuid', null, "username", $username_account);
-        update("invoice", 'Status', "active", "username", $username_account);
         $driver = PanelRegistry::driver($panel['type'], $this);
         if ($driver !== null && ($result = $driver->extraTime(get_defined_vars())) !== BasePanelDriver::UNSUPPORTED) {
             return $result;

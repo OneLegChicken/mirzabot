@@ -89,7 +89,8 @@ if (!$payment) {
 }
 
 // Already settled — idempotent. The retry policy sends up to 5 times.
-if ($payment['payment_Status'] === 'paid') {
+$resuming = $payment['payment_Status'] === 'paid';
+if ($resuming && $payment['fulfillment_status'] !== 'queued') {
     variza_webhook_respond(200, 'already paid');
 }
 
@@ -103,29 +104,17 @@ if ($amount < $billed) {
 $order_id = $payment['id_order'];
 
 // One credit per order, whatever the path.
-if (!claimPaymentPaid($order_id)) {
+if (!$resuming && !claimPaymentPaid($order_id)) {
     variza_webhook_respond(200, 'already claimed');
 }
 
 try {
-    DirectPayment($order_id, __DIR__ . "/../images.jpg");
+    if (!DirectPayment($order_id, __DIR__ . "/../images.jpg", retry: $resuming)) {
+        variza_webhook_respond(200, 'payment recorded; delivery pending');
+    }
 } catch (Throwable $e) {
     error_log("variza webhook: DirectPayment failed for {$order_id}: " . $e->getMessage());
     variza_webhook_respond(500, 'delivery failed');
-}
-
-// Cashback like every other gateway.
-$cashback = intval(getPaySettingValue('chashbackvariza', '0'));
-if ($cashback > 0) {
-    $buyer = select("user", "*", "id", $payment['id_user'], "select");
-    if ($buyer) {
-        $reward = intval($billed * $cashback / 100);
-        if ($reward > 0) {
-            addBalance($payment['id_user'], $reward);
-            $text_gift = sprintf($textbotlang['paymentGateway']['giftReport'], $reward);
-            sendmessage($payment['id_user'], $text_gift, null, 'HTML');
-        }
-    }
 }
 
 // Report to Channel_Report like zarinpal does.

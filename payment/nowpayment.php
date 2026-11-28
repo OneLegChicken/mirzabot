@@ -21,20 +21,14 @@ if (isset($data['payment_status']) && $data['payment_status'] == "finished") {
         if (!claimPaymentPaid($Payment_report['id_order']))
             return;
         try {
-            DirectPayment($Payment_report['id_order'], "../images.jpg");
+            if (!DirectPayment($Payment_report['id_order'], "../images.jpg")) {
+                return;
+            }
         } catch (Throwable $directPaymentError) {
             error_log("DirectPayment failed for order {$Payment_report['id_order']}: " . $directPaymentError->getMessage());
             return;
         }
-        $pricecashback = config_get('pay', "cashbacknowpayment");
         $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
-        if ($pricecashback != "0") {
-            $result = ($Payment_report['price'] * $pricecashback) / 100;
-            addBalance($Balance_id['id'], $result);
-            $pricecashback = number_format($pricecashback);
-            $text_report = sprintf($textbotlang['paymentGateway']['giftReport'], $result);
-            sendmessage($Balance_id['id'], $text_report, null, 'HTML');
-        }
         $text_reportpayment = sprintf($textbotlang['paymentGateway']['reportNowpayment'], $Balance_id['username'], $Balance_id['id'], $Payment_report['price'], $pay['actually_paid']);
         if (strlen($setting['Channel_Report']) > 0) {
             telegram('sendmessage', [

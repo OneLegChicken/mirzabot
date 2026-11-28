@@ -64,20 +64,14 @@ if ($StatusPayment == 100) {
         if (claimPaymentPaid($invoice_id)) {
             $textbotlang = languagechange();
             try {
-                DirectPayment($invoice_id, "../images.jpg");
+                if (!DirectPayment($invoice_id, "../images.jpg")) {
+                    return;
+                }
             } catch (Throwable $directPaymentError) {
                 error_log("DirectPayment failed for order {$invoice_id}: " . $directPaymentError->getMessage());
                 return;
             }
-            $pricecashback = config_get('pay', "chashbackiranpay1");
             $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
-            if ($pricecashback != "0") {
-                $result = ($Payment_report['price'] * $pricecashback) / 100;
-                addBalance($Balance_id['id'], $result);
-                $pricecashback = number_format($pricecashback);
-                $text_report = sprintf($textbotlang['paymentGateway']['giftReport'], $result);
-                sendmessage($Balance_id['id'], $text_report, null, 'HTML');
-            }
             $paymentreports = config_get('topic', "paymentreport");
             $price = number_format($price);
             $text_report = sprintf($textbotlang['paymentGateway']['reportIranpay'], $Payment_report['id_user'], $Balance_id['username'], $price);

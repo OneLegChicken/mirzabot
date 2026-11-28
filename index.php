@@ -104,16 +104,10 @@ if (isset($update['message']['successful_payment'])) {
         return;
     }
     update("payment_report", "dec_not_confirmed", $Payment_report['dec_not_confirmed'] . json_encode($update['message']['successful_payment']), "id_order", $Payment_report['id_order']);
-    DirectPayment($Payment_report['id_order']);
-    $pricecashback = config_get('pay', "chashbackstar");
-    $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
-    if ($pricecashback != "0") {
-        $result = ($Payment_report['price'] * $pricecashback) / 100;
-        $Balance_confrim = intval($Balance_id['Balance']) + $result;
-        addBalance($Balance_id['id'], $result);
-        $text_report = sprintf($textbotlang['users']['Discount']['gift-deposit'], $result);
-        sendmessage($Balance_id['id'], $text_report, null, 'HTML');
+    if (!DirectPayment($Payment_report['id_order'])) {
+        return;
     }
+    $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
     if (strlen($setting['Channel_Report']) > 0) {
         telegram('sendmessage', [
             'chat_id' => $setting['Channel_Report'],
@@ -1990,6 +1984,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             $stmt->execute([$from_id, $nameloc['username'], json_encode([
                 "volumebuy" => $prodcut['Volume_constraint'],
                 "Service_time" => $prodcut['Service_time'],
+                'id_invoice' => $nameloc['id_invoice'],
                 "oldvolume" => $DataUserOut['data_limit'],
                 "oldtime" => $DataUserOut['expire'],
                 'code_product' => $prodcut['code_product'],
@@ -2290,6 +2285,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             $stmt->execute([$from_id, $nameloc['username'], json_encode([
                 'volume_value' => $valuevolume,
                 'priceـper_gig' => $extrapricevalue,
+                'id_invoice' => $nameloc['id_invoice'],
                 'old_volume' => $DataUserOut['data_limit'],
                 'expire_old' => $DataUserOut['expire']
             ]), 'extra_user', date('Y/m/d H:i:s'), $volume, $Balance_prim]);
@@ -2852,6 +2848,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
                 $stmt->execute([$from_id, $nameloc['username'], json_encode([
                     'day' => $valuetime,
                     'priceـper_day' => $extratimepricevalue,
+                    'id_invoice' => $nameloc['id_invoice'],
                     'old_volume' => $DataUserOut['data_limit'],
                     'expire_old' => $DataUserOut['expire']
                 ]), 'extra_time_user', date('Y/m/d H:i:s'), $pricelasttime, $Balance_prim]);
@@ -5005,6 +5002,17 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $user['Processing_value'] = $pending_order['payable_amount'];
         $checkoutTotal = (float) $pending_order['price'];
     }
+    $linkCheckout = static function (string $tracking) use ($pdo, $user, $textbotlang, $keyboard): bool {
+        if (linkPaymentToOrder($tracking, $user)) {
+            return true;
+        }
+        $pdo->prepare("UPDATE payment_report SET payment_Status = 'expire' WHERE id_order = ? AND id_user = ?
+            AND payment_Status = 'Unpaid' AND order_type IS NULL AND delivery_target_id IS NULL")
+            ->execute([$tracking, $user['id']]);
+        clearSelectCache('payment_report');
+        sendmessage($user['id'], $textbotlang['users']['sell']['restartFromStart'], $keyboard, 'HTML');
+        return false;
+    };
     if ($datain == "digipaycredit") {
         $checkoutLabels = $textbotlang['users']['checkout'];
         $base = (int) $user['Processing_value'];
@@ -5029,7 +5037,9 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             sendmessage($from_id, 'ثبت درخواست پرداخت انجام نشد. لطفاً مدیر ربات را مطلع کنید.', null, 'HTML');
             return;
         }
-        linkPaymentToOrder($orderId, $user);
+        if (!$linkCheckout($orderId)) {
+            return;
+        }
         $terms = trim((string) config_get('pay', 'digipaycredit_help', ''));
         $amountText = sprintf($checkoutLabels['remaining'], number_format($base)) . "\n"
             . digipayCheckoutAmount($checkoutLabels, $quote);
@@ -5080,7 +5090,9 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $payment_Status = "Unpaid";
         $Payment_Method = "cart to cart";
         $stmt->execute([$from_id, $randomString, $dateacc, $user['Processing_value'], $payment_Status, $Payment_Method]);
-        linkPaymentToOrder($randomString, $user);
+        if (!$linkCheckout($randomString)) {
+            return;
+        }
         deletemessage($from_id, $message_id);
         if ($setting['statuscopycart'] == "1") {
             $sendresidcart = json_encode([
@@ -5158,7 +5170,9 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $payment_Status = "Unpaid";
         $Payment_Method = "aqayepardakht";
         $stmt->execute([$from_id, $randomString, $dateacc, $user['Processing_value'], $payment_Status, $Payment_Method, $pay['transid']]);
-        linkPaymentToOrder($randomString, $user);
+        if (!$linkCheckout($randomString)) {
+            return;
+        }
         $paymentkeyboard = json_encode([
             'inline_keyboard' => [
                 [
@@ -5218,7 +5232,9 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $payment_Status = "Unpaid";
         $Payment_Method = "zarinpal";
         $stmt->execute([$from_id, $randomString, $dateacc, $user['Processing_value'], $payment_Status, $Payment_Method, $pay['data']['authority']]);
-        linkPaymentToOrder($randomString, $user);
+        if (!$linkCheckout($randomString)) {
+            return;
+        }
         $paymentkeyboard = json_encode([
             'inline_keyboard' => [
                 [
@@ -5278,7 +5294,9 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $payment_Status = "Unpaid";
         $Payment_Method = "variza";
         $stmt->execute([$from_id, $randomString, $dateacc, $user['Processing_value'], $payment_Status, $Payment_Method, $pay['slug'] ?? $randomString]);
-        linkPaymentToOrder($randomString, $user);
+        if (!$linkCheckout($randomString)) {
+            return;
+        }
         $paymentkeyboard = json_encode([
             'inline_keyboard' => [
                 [
@@ -5348,7 +5366,9 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             }
             return;
         }
-        linkPaymentToOrder($randomString, $user);
+        if (!$linkCheckout($randomString)) {
+            return;
+        }
         $paymentkeyboard = json_encode([
             'inline_keyboard' => [
                 [
@@ -5415,7 +5435,9 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             }
             return;
         }
-        linkPaymentToOrder($randomString, $user);
+        if (!$linkCheckout($randomString)) {
+            return;
+        }
         $paymentkeyboard = json_encode([
             'inline_keyboard' => [
                 [
@@ -5482,7 +5504,9 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             }
             return;
         }
-        linkPaymentToOrder($randomString, $user);
+        if (!$linkCheckout($randomString)) {
+            return;
+        }
         update("payment_report", "dec_not_confirmed", $pay['Authority'], "id_order", $randomString);
         $paymentkeyboard = json_encode([
             'inline_keyboard' => [
@@ -5539,7 +5563,9 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             }
             return;
         }
-        linkPaymentToOrder($randomString, $user);
+        if (!$linkCheckout($randomString)) {
+            return;
+        }
         $paymentkeyboard = json_encode([
             'inline_keyboard' => [
                 [
@@ -5616,7 +5642,9 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             }
             return;
         }
-        linkPaymentToOrder($randomString, $user);
+        if (!$linkCheckout($randomString)) {
+            return;
+        }
 
         $pricetoman = number_format($user['Processing_value'], 0);
         $paymentkeyboard = json_encode([
@@ -5686,7 +5714,9 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             }
             return;
         }
-        linkPaymentToOrder($randomString, $user);
+        if (!$linkCheckout($randomString)) {
+            return;
+        }
         update("payment_report", "dec_not_confirmed", $paylink['data']['id'], "id_order", $randomString);
         $pricetoman = number_format($user['Processing_value'], 0);
         $paymentkeyboard = json_encode([
@@ -5742,7 +5772,9 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $payment_Status = "Unpaid";
         $Payment_Method = "arze digital offline";
         $stmt->execute([$from_id, $randomString, $dateacc, $user['Processing_value'], $payment_Status, $Payment_Method]);
-        linkPaymentToOrder($randomString, $user);
+        if (!$linkCheckout($randomString)) {
+            return;
+        }
         $affilnecurrency = config_get('pay', "walletaddress");
         $paymentkeyboard = json_encode([
             'inline_keyboard' => [
@@ -5821,7 +5853,9 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             }
             return;
         }
-        linkPaymentToOrder($randomString, $user);
+        if (!$linkCheckout($randomString)) {
+            return;
+        }
         $paymentkeyboard = json_encode([
             'inline_keyboard' => [
                 [

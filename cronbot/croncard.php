@@ -40,21 +40,15 @@ while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
     if ($Payment_report['payment_Status'] == "paid") {
         continue;
     }
-    $stmtPaid = $pdo->prepare("UPDATE payment_report SET payment_Status = 'paid', fulfillment_status = 'pending', dec_not_confirmed = ? WHERE id_order = ? AND payment_Status = 'waiting'");
+    $stmtPaid = $pdo->prepare("UPDATE payment_report SET payment_Status = 'paid', fulfillment_status = 'queued', delivery_updated_at = UNIX_TIMESTAMP(), dec_not_confirmed = ? WHERE id_order = ? AND payment_Status = 'waiting'");
     $stmtPaid->execute([$textbotlang['common']['labels']['autoConfirmedByBot'], $Payment_report['id_order']]);
     clearSelectCache('payment_report');
     if ($stmtPaid->rowCount() === 0)
         continue;
-    DirectPayment($Payment_report['id_order'], "../images.jpg");
-    $pricecashback = config_get('pay', "chashbackcart");
-    $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
-    if ($pricecashback != "0") {
-        $result = ($Payment_report['price'] * $pricecashback) / 100;
-        addBalance($Balance_id['id'], $result);
-        $pricecashback = number_format($pricecashback);
-        $text_report = sprintf($textbotlang['users']['Balance']['giftDeposit'], $result);
-        sendmessage($Balance_id['id'], $text_report, null, 'HTML');
+    if (!DirectPayment($Payment_report['id_order'], "../images.jpg")) {
+        continue;
     }
+    $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
     $text_reportpayment = sprintf($textbotlang['Admin']['reportgroup']['newPaymentAutoConfirm'], $Balance_id['id'], $Payment_report['price'], $Payment_report['Payment_Method']);
     if (strlen($setting['Channel_Report']) > 0) {
         telegram('sendmessage', [

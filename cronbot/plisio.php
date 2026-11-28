@@ -56,19 +56,10 @@ while ($Payment_report = ($list_service)->fetch(PDO::FETCH_ASSOC)) {
     if ($operationStatus == "completed") {
         if (!claimPaymentPaid($Payment_report['id_order']))
             continue;
-        DirectPayment($Payment_report['id_order'], "../images.jpg");
-        $pricecashback = config_get('pay', "chashbackplisio");
-        $__q18 = $pdo->prepare("SELECT * FROM user WHERE id = ? LIMIT 1");
-        $__q18->bindValue(1, $Payment_report['id_user'], PDO::PARAM_STR);
-        $__q18->execute();
-        $Balance_id = $__q18->fetch(PDO::FETCH_ASSOC);
-        if ($pricecashback != "0") {
-            $result = ($Payment_report['price'] * $pricecashback) / 100;
-            addBalance($Balance_id['id'], $result);
-            $pricecashback = number_format($pricecashback);
-            $text_report = sprintf($textbotlang['users']['Balance']['giftDepositPlisio'], $result);
-            sendmessage($Balance_id['id'], $text_report, null, 'HTML');
+        if (!DirectPayment($Payment_report['id_order'], "../images.jpg")) {
+            continue;
         }
+        $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
         $text_reportpayment = sprintf($textbotlang['Admin']['reportgroup']['newPaymentPlisio'], $Balance_id['username'], $Balance_id['id'], $Payment_report['price'], $operation['tx_url'][0] ?? '', $operation['invoice_url'] ?? '', $operation['invoice_total_sum'] ?? '');
         if (strlen($setting['Channel_Report']) > 0) {
             telegram('sendmessage', [

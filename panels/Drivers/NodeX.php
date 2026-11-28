@@ -20,7 +20,7 @@ class NodeXPanelDriver extends BasePanelDriver
         $rows = json_decode($response['body'] ?? '', true);
         $user = is_array($rows) && isset($rows[0]) ? $rows[0] : (is_array($rows) ? $rows : array());
         if (!empty($response['error']) || (int) ($response['status'] ?? 0) >= 400 || empty($user['username'])) {
-            return array('status' => 'Unsuccessful', 'msg' => nodex_error($response));
+            return ['status' => 'Unsuccessful', 'msg' => nodex_error($response), 'delivery_safe_retry' => ($response['request_not_sent'] ?? false)];
         }
         $subscriptionUrl = $user['subscription_link'] ?? '';
         return array(

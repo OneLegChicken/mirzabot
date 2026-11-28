@@ -27,15 +27,10 @@ while ($Payment_report = ($list_service)->fetch(PDO::FETCH_ASSOC)) {
     if (!claimPaymentPaid($Payment_report['id_order']))
         continue;
     update("payment_report", "dec_not_confirmed", json_encode($StatusPayment['data']), "id_order", $Payment_report['id_order']);
-    DirectPayment($Payment_report['id_order']);
-    $pricecashback = config_get('pay', "chashbackiranpay1");
-    $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
-    if ($pricecashback != "0") {
-        $result = ($Payment_report['price'] * $pricecashback) / 100;
-        addBalance($Balance_id['id'], $result);
-        $text_report = sprintf($textbotlang['users']['Balance']['giftDepositIranpay'], $result);
-        sendmessage($Balance_id['id'], $text_report, null, 'HTML');
+    if (!DirectPayment($Payment_report['id_order'])) {
+        continue;
     }
+    $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
     $text_reportpayment = sprintf($textbotlang['Admin']['reportgroup']['newPaymentIranpay'], $Balance_id['username'], $Balance_id['id'], $Payment_report['price']);
     if (strlen($setting['Channel_Report']) > 0) {
         telegram('sendmessage', [
