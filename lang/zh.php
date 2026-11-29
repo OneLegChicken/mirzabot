@@ -955,7 +955,6 @@ https://t.me/%s?start=%s',
                         'warning' => '⚠️ 保存电话号码时出错，号码必须属于本账户',
                 ],
                 'serviceList' => [
-                        'lastCheck' => '状态旁显示上次成功检查的时间。打开服务即可实时检查。',
                         'all' => '全部',
                         'active' => '使用中',
                         'renewal' => '待续费',

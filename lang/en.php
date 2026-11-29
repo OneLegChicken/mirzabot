@@ -955,7 +955,6 @@ Support account : @%s',
                         'warning' => '⚠️ Error saving the phone number. The number must belong to this same account',
                 ],
                 'serviceList' => [
-                        'lastCheck' => 'The time beside each status is the last successful panel check. Open a service to check it live.',
                         'all' => 'All',
                         'active' => 'Active',
                         'renewal' => 'Needs Renewal',

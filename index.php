@@ -571,7 +571,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $lastPage = max(1, (int) ceil($total / $itemsPerPage));
     $page = max(1, min($page, $lastPage));
 
-    $list = $pdo->prepare("SELECT id_invoice, username, note, Status, panel_status, panel_checked_at
+    $list = $pdo->prepare("SELECT id_invoice, username, note, Status, panel_status
         FROM invoice WHERE id_user = :owner AND $condition
         ORDER BY time_sell DESC, id_invoice DESC LIMIT :size OFFSET :offset");
     $list->bindValue(':owner', $from_id, PDO::PARAM_STR);
@@ -593,10 +593,9 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $note = $setting['statusnamecustom'] === 'onnamecustom' && $invoice['note'] !== null && $invoice['note'] !== ''
             ? ' | ' . $invoice['note'] : '';
         $chip = $filter === 'archived' ? ' 📦' : serviceStatusChip($invoice['Status'], $invoice['panel_status']);
-        $lastCheck = $invoice['panel_checked_at'] === null ? '—' : jdate('m/d H:i', (int) $invoice['panel_checked_at']);
         $label = $filter === 'archived'
             ? "✨{$invoice['username']}{$note}✨$chip"
-            : trim("$chip $lastCheck") . " · {$invoice['username']}{$note}";
+            : trim("$chip {$invoice['username']}{$note}");
         $rows[] = [[
             'text' => $label,
             'callback_data' => "product_{$invoice['id_invoice']}:$filter:$page",
@@ -623,13 +622,8 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $listText = $textbotlang['users']['sell']['service_sell'];
     if ($total === 0) {
         $listText = $labels['empty'];
-    } else {
-        if ($filter !== 'archived') {
-            $listText .= "\n\n" . $labels['lastCheck'];
-        }
-        if ($lastPage > 1) {
-            $listText .= "\n\n" . sprintf($labels['page'], $page, $lastPage);
-        }
+    } elseif ($lastPage > 1) {
+        $listText .= "\n\n" . sprintf($labels['page'], $page, $lastPage);
     }
     if ($user['step'] === 'getuseragnetservice') {
         step('home', $from_id);

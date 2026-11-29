@@ -290,22 +290,14 @@ function showCustomerOrders(PDO $pdo, string $owner, int $messageId, array $mess
     } else {
         foreach (array_slice($orders, 0, 5) as $order) {
             $text .= "\n\n" . customerOrderText($order, $labels);
-            $action = customerOrderNextAction($order, $labels, $supportEnabled);
-            if ($action !== null && ($paymentId === null || $action['callback_data'] !== "trackpay:$paymentId")) {
-                if ($paymentId === null) {
-                    $code = match ($order['source']) {
-                        'payment' => $order['id_order'],
-                        'invoice' => $order['id_invoice'],
-                        default => 'S-' . $order['service_id'],
-                    };
-                    $action['text'] .= ' · ' . $code;
-                }
-                $rows[] = [$action];
-            }
         }
     }
     if ($paymentId !== null) {
         if ($orders !== []) {
+            $action = customerOrderNextAction($orders[0], $labels, $supportEnabled);
+            if ($action !== null && $action['callback_data'] !== "trackpay:$paymentId") {
+                $rows[] = [$action];
+            }
             $rows[] = [['text' => $labels['refresh'], 'callback_data' => 'trackpay:' . $paymentId, 'style' => 'primary']];
         }
         $rows[] = [['text' => $labels['button'], 'callback_data' => 'trackorders:1']];
