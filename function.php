@@ -704,6 +704,7 @@ function serviceStatusChip($status, $panelStatus = null)
 }
 
 const CUSTOMER_VISIBLE_SERVICE_STATUSES = ['active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold'];
+const NODEX_TRIAL_RETENTION_HOURS = 72;
 
 function invoicePanelStatus(array $invoice): string
 {
@@ -720,13 +721,15 @@ function rememberInvoicePanelSnapshot(array $invoice, array $service): void
 {
     global $pdo;
     $status = $service['status'] ?? null;
-    if (!array_key_exists('panel_expires_at', $invoice)
+    if (!array_key_exists('panel_checked_at', $invoice)
         || !in_array($status, ['active', 'expired', 'limited', 'on_hold', 'disabled', 'deactivev'], true)) {
         return;
     }
 
     $previousStatus = $invoice['panel_status'];
     $previousExpiry = $invoice['panel_expires_at'] === null ? null : (int) $invoice['panel_expires_at'];
+    $previousCheck = $invoice['panel_checked_at'] === null ? null : (int) $invoice['panel_checked_at'];
+    $checkedAt = time();
     $expiry = $previousExpiry;
     if (array_key_exists('expire', $service)) {
         if ($service['expire'] === null) {
@@ -735,15 +738,16 @@ function rememberInvoicePanelSnapshot(array $invoice, array $service): void
             $expiry = (int) $service['expire'];
         }
     }
-    if ($previousStatus === $status && $previousExpiry === $expiry) {
+    if ($previousStatus === $status && $previousExpiry === $expiry && $previousCheck === $checkedAt) {
         return;
     }
 
     try {
-        $statement = $pdo->prepare("UPDATE invoice SET panel_status = ?, panel_expires_at = ?
+        $statement = $pdo->prepare("UPDATE invoice SET panel_status = ?, panel_expires_at = ?, panel_checked_at = ?
             WHERE id_invoice = ? AND Service_location = ? AND username = ?
-              AND panel_status <=> ? AND panel_expires_at <=> ?");
-        $statement->execute([$status, $expiry, $invoice['id_invoice'], $invoice['Service_location'], $invoice['username'], $previousStatus, $previousExpiry]);
+              AND panel_status <=> ? AND panel_expires_at <=> ? AND panel_checked_at <=> ?");
+        $statement->execute([$status, $expiry, $checkedAt, $invoice['id_invoice'], $invoice['Service_location'],
+            $invoice['username'], $previousStatus, $previousExpiry, $previousCheck]);
         if ($statement->rowCount() > 0) {
             clearSelectCache('invoice');
         }
@@ -1224,7 +1228,7 @@ function cancelPendingGatewayOrders($id_user): void
     clearSelectCache('invoice');
     clearSelectCache('service_other');
 }
-function linkPaymentToOrder(string $order_id, $user): bool
+function linkPaymentToOrder(string $order_id, $user, ?string $checkoutUrl = null): bool
 {
     global $pdo;
     $type = 'topup';
@@ -1260,8 +1264,8 @@ function linkPaymentToOrder(string $order_id, $user): bool
             $invoiceId = $purchase ? $targetId : (json_decode($order['value'], true)['id_invoice'] ?? null);
             $pdo->prepare("UPDATE $table SET id_payment = ? WHERE $key = ?")->execute([$order_id, $targetId]);
         }
-        $pdo->prepare("UPDATE payment_report SET order_type = ?, delivery_target_id = ?, delivery_invoice_id = ? WHERE id = ?")
-            ->execute([$type, $targetId, $invoiceId, $paymentId]);
+        $pdo->prepare("UPDATE payment_report SET order_type = ?, delivery_target_id = ?, delivery_invoice_id = ?, checkout_url = ? WHERE id = ?")
+            ->execute([$type, $targetId, $invoiceId, $checkoutUrl, $paymentId]);
         $pdo->commit();
         clearSelectCache('payment_report');
         clearSelectCache('invoice');

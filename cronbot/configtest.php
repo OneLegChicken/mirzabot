@@ -11,7 +11,7 @@ $testServiceName = $textbotlang['common']['labels']['testServiceName'];
 $deleteExpiredTests = $pdo->prepare("DELETE i FROM invoice i INNER JOIN marzban_panel p ON p.name_panel = i.Service_location WHERE i.name_product = :test_name AND i.test_ended_at IS NOT NULL AND CAST(i.test_ended_at AS UNSIGNED) <= :delete_before AND LOWER(p.type) IN ('nodex', 'guard', 'solidlayer')");
 $deleteExpiredTests->execute([
     ':test_name' => $testServiceName,
-    ':delete_before' => time() - 72 * 60 * 60,
+    ':delete_before' => time() - NODEX_TRIAL_RETENTION_HOURS * 3600,
 ]);
 
 $stmt = $pdo->prepare("SELECT * FROM invoice WHERE status NOT IN ('disabled', 'archivedbyuser') AND name_product = :test_name ORDER BY RAND() LIMIT 15");
@@ -23,7 +23,10 @@ while ($result = $stmt->fetch(PDO::FETCH_ASSOC)) {
         continue;
     }
     $user = select("user", "*", "id", $result['id_user'], "select");
-    $panelUser = $ManagePanel->DataUser($result['Service_location'], $result['username']);
+    $panelUser = $ManagePanel->DataUser($result['Service_location'], $result['username'], $result);
+    if (is_array($panelUser)) {
+        rememberInvoicePanelSnapshot($result, $panelUser);
+    }
     if (in_array($panelUser['status'] ?? 'Unsuccessful', ['active', 'on_hold', 'Unsuccessful', 'disabled'], true)) {
         continue;
     }

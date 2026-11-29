@@ -163,23 +163,31 @@ if ($from_id != 0) {
 $user = select("user", "*", "id", $from_id, "select");
 if (preg_match('/^digipay(accept|cancel)_([a-f0-9]{20})$/D', $datain, $dpAction)) {
     telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id]);
+    if ($Chat_type !== 'private') {
+        return;
+    }
     $payment = select('payment_report', '*', 'id_order', $dpAction[2], 'select');
     if (!$payment || (string) $payment['id_user'] !== (string) $from_id || $payment['Payment_Method'] !== 'DigiPay credit') return;
     if ($dpAction[1] === 'cancel') {
-        if ($payment['payment_Status'] !== 'Unpaid') return;
-        $cancel = $pdo->prepare("UPDATE payment_report SET payment_Status = 'expire' WHERE id_order = ? AND Payment_Method = 'DigiPay credit' AND payment_Status = 'Unpaid'");
-        $cancel->execute([$payment['id_order']]);
-        if ($cancel->rowCount() !== 1) return;
-        clearSelectCache('payment_report');
-        $ctx = json_decode((string) $payment['id_invoice'], true) ?: [];
-        $pdo->prepare("UPDATE invoice SET id_payment = NULL WHERE id_payment = ?")->execute([$payment['id_order']]);
-        $pdo->prepare("UPDATE service_other SET id_payment = NULL WHERE id_payment = ?")->execute([$payment['id_order']]);
-        if (!empty($ctx['order_id'])) update('user', 'Processing_value_one', $ctx['order_id'], 'id', $from_id);
-        if (!empty($ctx['step'])) step($ctx['step'], $from_id);
+        $checkout = cancelDigiPayCheckout($pdo, (int) $payment['id'], (string) $from_id);
+        if ($checkout === null) {
+            return;
+        }
+        $orderLabels = $textbotlang['users']['orderTracking'];
+        [$checkoutText, $checkoutKeyboard] = $checkout === [] ? [
+            $orderLabels['digipayCancelled'],
+            customerOrderReceiptKeyboard($orderLabels, (int) $payment['id']),
+        ] : paymentCheckoutView($textbotlang['users']['checkout'], $orderLabels['digipayChooseAgain'], $step_payment,
+            $checkout['remaining'], $checkout['total']);
         if (!empty($update['callback_query']['message']['photo'])) {
-            telegram('editMessageCaption', ['chat_id' => $from_id, 'message_id' => $message_id, 'caption' => 'پرداخت لغو شد. می‌توانید روش دیگری انتخاب کنید.', 'reply_markup' => json_encode(['inline_keyboard' => []], JSON_UNESCAPED_UNICODE)]);
+            // Remove the QR when returning to the gateway list.
+            deletemessage($from_id, $message_id);
+            sendmessage($from_id, $checkoutText, $checkoutKeyboard, 'HTML');
         } else {
-            telegram('editMessageText', ['chat_id' => $from_id, 'message_id' => $message_id, 'text' => 'پرداخت لغو شد. می‌توانید روش دیگری انتخاب کنید.', 'reply_markup' => json_encode(['inline_keyboard' => []], JSON_UNESCAPED_UNICODE)]);
+            $response = Editmessagetext($from_id, $message_id, $checkoutText, $checkoutKeyboard, 'HTML');
+            if (empty($response['ok'])) {
+                sendmessage($from_id, $checkoutText, $checkoutKeyboard, 'HTML');
+            }
         }
         return;
     }
@@ -478,14 +486,26 @@ if ($user['joinchannel'] != "active") {
         }
     }
 }
-if (preg_match('/\A(trackorders|trackpay):([1-9][0-9]{0,9})\z/', $datain, $tracking)) {
+if (preg_match('/\A(trackorders|trackpay|trackresume):([1-9][0-9]{0,9})\z/', $datain, $tracking)) {
     telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id]);
     if ($Chat_type !== 'private') {
         return;
     }
-    $paymentId = $tracking[1] === 'trackpay' ? (int) $tracking[2] : null;
+    $paymentId = $tracking[1] === 'trackorders' ? null : (int) $tracking[2];
     $page = $paymentId === null ? (int) $tracking[2] : 1;
-    showCustomerOrders($pdo, (string) $from_id, (int) $message_id, $textbotlang, $page, $paymentId);
+    $supportEnabled = check_active_btn($setting['keyboardmain'], 'text_support');
+    if ($tracking[1] === 'trackresume') {
+        if (!resumeCustomerPayment($pdo, (string) $from_id, $paymentId, $textbotlang)) {
+            $labels = $textbotlang['users']['orderTracking'];
+            $markup = json_decode(customerOrderReceiptKeyboard($labels, $paymentId), true);
+            if ($supportEnabled) {
+                $markup['inline_keyboard'][] = [['text' => $labels['support'], 'callback_data' => 'supportbtns']];
+            }
+            sendmessage($from_id, $labels['continueUnavailable'], json_encode($markup), 'HTML');
+        }
+        return;
+    }
+    showCustomerOrders($pdo, (string) $from_id, (int) $message_id, $textbotlang, $page, $paymentId, $supportEnabled);
     return;
 }
 if ($text == "/start" || $datain == "start" || $text == "start") {
@@ -551,7 +571,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $lastPage = max(1, (int) ceil($total / $itemsPerPage));
     $page = max(1, min($page, $lastPage));
 
-    $list = $pdo->prepare("SELECT id_invoice, username, note, Status, panel_status
+    $list = $pdo->prepare("SELECT id_invoice, username, note, Status, panel_status, panel_checked_at
         FROM invoice WHERE id_user = :owner AND $condition
         ORDER BY time_sell DESC, id_invoice DESC LIMIT :size OFFSET :offset");
     $list->bindValue(':owner', $from_id, PDO::PARAM_STR);
@@ -573,8 +593,12 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $note = $setting['statusnamecustom'] === 'onnamecustom' && $invoice['note'] !== null && $invoice['note'] !== ''
             ? ' | ' . $invoice['note'] : '';
         $chip = $filter === 'archived' ? ' 📦' : serviceStatusChip($invoice['Status'], $invoice['panel_status']);
+        $lastCheck = $invoice['panel_checked_at'] === null ? '—' : jdate('m/d H:i', (int) $invoice['panel_checked_at']);
+        $label = $filter === 'archived'
+            ? "✨{$invoice['username']}{$note}✨$chip"
+            : trim("$chip $lastCheck") . " · {$invoice['username']}{$note}";
         $rows[] = [[
-            'text' => "✨{$invoice['username']}{$note}✨$chip",
+            'text' => $label,
             'callback_data' => "product_{$invoice['id_invoice']}:$filter:$page",
         ]];
     }
@@ -599,8 +623,13 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $listText = $textbotlang['users']['sell']['service_sell'];
     if ($total === 0) {
         $listText = $labels['empty'];
-    } elseif ($lastPage > 1) {
-        $listText .= "\n\n" . sprintf($labels['page'], $page, $lastPage);
+    } else {
+        if ($filter !== 'archived') {
+            $listText .= "\n\n" . $labels['lastCheck'];
+        }
+        if ($lastPage > 1) {
+            $listText .= "\n\n" . sprintf($labels['page'], $page, $lastPage);
+        }
     }
     if ($user['step'] === 'getuseragnetservice') {
         step('home', $from_id);
@@ -5002,8 +5031,8 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $user['Processing_value'] = $pending_order['payable_amount'];
         $checkoutTotal = (float) $pending_order['price'];
     }
-    $linkCheckout = static function (string $tracking) use ($pdo, $user, $textbotlang, $keyboard): bool {
-        if (linkPaymentToOrder($tracking, $user)) {
+    $linkCheckout = static function (string $tracking, ?string $checkoutUrl = null) use ($pdo, $user, $textbotlang, $keyboard): bool {
+        if (linkPaymentToOrder($tracking, $user, customerPaymentUrl($checkoutUrl))) {
             return true;
         }
         $pdo->prepare("UPDATE payment_report SET payment_Status = 'expire' WHERE id_order = ? AND id_user = ?
@@ -5040,12 +5069,10 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         if (!$linkCheckout($orderId)) {
             return;
         }
-        $terms = trim((string) config_get('pay', 'digipaycredit_help', ''));
-        $amountText = sprintf($checkoutLabels['remaining'], number_format($base)) . "\n"
-            . digipayCheckoutAmount($checkoutLabels, $quote);
-        $termsText = ($terms !== '' ? htmlspecialchars($terms, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . "\n\n" : '') . $amountText . "\n\nبا پذیرش شرایط، QR پرداخت نمایش داده می‌شود.";
-        $termsKb = json_encode(['inline_keyboard' => [[['text' => 'قبول شرایط و نمایش QR', 'callback_data' => 'digipayaccept_' . $orderId, 'style' => 'primary']], [['text' => 'انصراف', 'callback_data' => 'digipaycancel_' . $orderId, 'style' => 'danger']]]], JSON_UNESCAPED_UNICODE);
-        telegram('sendmessage', ['chat_id' => $from_id, 'text' => $termsText, 'reply_markup' => $termsKb, 'parse_mode' => 'HTML']);
+        [$termsText, $termsKb] = digipayTermsView([
+            'id_order' => $orderId, 'price' => $base, 'fee_amount' => $fee, 'gross_amount' => $gross,
+        ], $checkoutLabels);
+        sendmessage($from_id, $termsText, $termsKb, 'HTML');
     } elseif ($datain == "cart_to_offline") {
         $mainbalance = config_get('pay', "minbalancecart");
         $maxbalance = config_get('pay', "maxbalancecart");
@@ -5170,13 +5197,14 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $payment_Status = "Unpaid";
         $Payment_Method = "aqayepardakht";
         $stmt->execute([$from_id, $randomString, $dateacc, $user['Processing_value'], $payment_Status, $Payment_Method, $pay['transid']]);
-        if (!$linkCheckout($randomString)) {
+        $checkoutUrl = "https://panel.aqayepardakht.ir/startpay/" . $pay['transid'];
+        if (!$linkCheckout($randomString, $checkoutUrl)) {
             return;
         }
         $paymentkeyboard = json_encode([
             'inline_keyboard' => [
                 [
-                    ['text' => $textbotlang['users']['Balance']['payments'], 'url' => "https://panel.aqayepardakht.ir/startpay/" . $pay['transid']],
+                    ['text' => $textbotlang['users']['Balance']['payments'], 'url' => $checkoutUrl],
                 ]
             ]
         ]);
@@ -5232,13 +5260,14 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $payment_Status = "Unpaid";
         $Payment_Method = "zarinpal";
         $stmt->execute([$from_id, $randomString, $dateacc, $user['Processing_value'], $payment_Status, $Payment_Method, $pay['data']['authority']]);
-        if (!$linkCheckout($randomString)) {
+        $checkoutUrl = "https://www.zarinpal.com/pg/StartPay/" . $pay['data']['authority'];
+        if (!$linkCheckout($randomString, $checkoutUrl)) {
             return;
         }
         $paymentkeyboard = json_encode([
             'inline_keyboard' => [
                 [
-                    ['text' => $textbotlang['users']['Balance']['payments'], 'url' => "https://www.zarinpal.com/pg/StartPay/" . $pay['data']['authority']],
+                    ['text' => $textbotlang['users']['Balance']['payments'], 'url' => $checkoutUrl],
                 ]
             ]
         ]);
@@ -5294,13 +5323,14 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $payment_Status = "Unpaid";
         $Payment_Method = "variza";
         $stmt->execute([$from_id, $randomString, $dateacc, $user['Processing_value'], $payment_Status, $Payment_Method, $pay['slug'] ?? $randomString]);
-        if (!$linkCheckout($randomString)) {
+        $checkoutUrl = $pay['pay_url'];
+        if (!$linkCheckout($randomString, $checkoutUrl)) {
             return;
         }
         $paymentkeyboard = json_encode([
             'inline_keyboard' => [
                 [
-                    ['text' => $textbotlang['users']['Balance']['payments'], 'url' => $pay['pay_url']],
+                    ['text' => $textbotlang['users']['Balance']['payments'], 'url' => $checkoutUrl],
                 ]
             ]
         ]);
@@ -5366,13 +5396,14 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             }
             return;
         }
-        if (!$linkCheckout($randomString)) {
+        $checkoutUrl = $pay['invoice_url'];
+        if (!$linkCheckout($randomString, $checkoutUrl)) {
             return;
         }
         $paymentkeyboard = json_encode([
             'inline_keyboard' => [
                 [
-                    ['text' => $textbotlang['users']['Balance']['payments'], 'url' => $pay['invoice_url']],
+                    ['text' => $textbotlang['users']['Balance']['payments'], 'url' => $checkoutUrl],
                 ]
             ]
         ]);
@@ -5435,13 +5466,14 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             }
             return;
         }
-        if (!$linkCheckout($randomString)) {
+        $checkoutUrl = $pay['invoice_url'];
+        if (!$linkCheckout($randomString, $checkoutUrl)) {
             return;
         }
         $paymentkeyboard = json_encode([
             'inline_keyboard' => [
                 [
-                    ['text' => $textbotlang['users']['Balance']['payments'], 'url' => $pay['invoice_url']],
+                    ['text' => $textbotlang['users']['Balance']['payments'], 'url' => $checkoutUrl],
                 ]
             ]
         ]);
@@ -5504,14 +5536,15 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             }
             return;
         }
-        if (!$linkCheckout($randomString)) {
+        $checkoutUrl = $pay['payment_url_bot'];
+        if (!$linkCheckout($randomString, $checkoutUrl)) {
             return;
         }
         update("payment_report", "dec_not_confirmed", $pay['Authority'], "id_order", $randomString);
         $paymentkeyboard = json_encode([
             'inline_keyboard' => [
                 [
-                    ['text' => $textbotlang['keyboard']['payment'], 'url' => $pay['payment_url_bot']]
+                    ['text' => $textbotlang['keyboard']['payment'], 'url' => $checkoutUrl]
                 ]
             ]
         ]);
@@ -5563,13 +5596,14 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             }
             return;
         }
-        if (!$linkCheckout($randomString)) {
+        $checkoutUrl = $payment['payment_link'];
+        if (!$linkCheckout($randomString, $checkoutUrl)) {
             return;
         }
         $paymentkeyboard = json_encode([
             'inline_keyboard' => [
                 [
-                    ['text' => $textbotlang['users']['Balance']['payments'], 'url' => $payment['payment_link']]
+                    ['text' => $textbotlang['users']['Balance']['payments'], 'url' => $checkoutUrl]
                 ]
             ]
         ]);
@@ -5642,7 +5676,8 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             }
             return;
         }
-        if (!$linkCheckout($randomString)) {
+        $checkoutUrl = $pay['payment_link'];
+        if (!$linkCheckout($randomString, $checkoutUrl)) {
             return;
         }
 
@@ -5650,7 +5685,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $paymentkeyboard = json_encode([
             'inline_keyboard' => [
                 [
-                    ['text' => $textbotlang['users']['Balance']['payments'], 'url' => $pay['payment_link']]
+                    ['text' => $textbotlang['users']['Balance']['payments'], 'url' => $checkoutUrl]
                 ]
             ]
         ]);
@@ -5714,7 +5749,8 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             }
             return;
         }
-        if (!$linkCheckout($randomString)) {
+        $checkoutUrl = "https://t.me/AvidTrx_Bot?start=" . $paylink['data']['id'];
+        if (!$linkCheckout($randomString, $checkoutUrl)) {
             return;
         }
         update("payment_report", "dec_not_confirmed", $paylink['data']['id'], "id_order", $randomString);
@@ -5722,7 +5758,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $paymentkeyboard = json_encode([
             'inline_keyboard' => [
                 [
-                    ['text' => $textbotlang['keyboard']['diamondPayment'], 'url' => "t.me/AvidTrx_Bot?start=" . $paylink['data']['id']]
+                    ['text' => $textbotlang['keyboard']['diamondPayment'], 'url' => $checkoutUrl]
                 ],
             ]
         ]);
@@ -5853,13 +5889,14 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             }
             return;
         }
-        if (!$linkCheckout($randomString)) {
+        $checkoutUrl = $straCreateLink['result'];
+        if (!$linkCheckout($randomString, $checkoutUrl)) {
             return;
         }
         $paymentkeyboard = json_encode([
             'inline_keyboard' => [
                 [
-                    ['text' => $textbotlang['users']['Balance']['payments'], 'url' => $straCreateLink['result']]
+                    ['text' => $textbotlang['users']['Balance']['payments'], 'url' => $checkoutUrl]
                 ]
             ]
         ]);

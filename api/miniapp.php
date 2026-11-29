@@ -138,7 +138,7 @@ function mini_invoices(array $data, string $method): void
     $totalItems = (int) $countStmt->fetchColumn();
     $totalPages = (int) ceil($totalItems / $limit);
 
-    $stmt = $pdo->prepare("SELECT username, note, Status, panel_status, panel_expires_at
+    $stmt = $pdo->prepare("SELECT username, note, Status, panel_status, panel_expires_at, panel_checked_at
         FROM invoice WHERE $conditions ORDER BY time_sell DESC, id_invoice DESC LIMIT :limit OFFSET :offset");
     foreach ($params as $name => $value) {
         $stmt->bindValue(':' . $name, $value, PDO::PARAM_STR);
@@ -151,9 +151,12 @@ function mini_invoices(array $data, string $method): void
     $datauser = [];
     while ($invoice = $stmt->fetch(PDO::FETCH_ASSOC)) {
         $expiry = $invoice['panel_expires_at'] === null ? null : (int) $invoice['panel_expires_at'];
+        $checkedAt = $invoice['panel_checked_at'] === null ? null : (int) $invoice['panel_checked_at'];
         $datauser[] = [
             'username' => $invoice['username'],
             'status' => invoicePanelStatus($invoice),
+            'last_checked_at' => $checkedAt,
+            'last_checked' => $checkedAt === null ? null : jdate('Y/m/d H:i', $checkedAt),
             'expire' => match ($expiry) {
                 null => $labels['unknown'],
                 0 => $labels['unlimited'],
@@ -222,7 +225,7 @@ function mini_service(array $data, string $method): void
         $used_Traffic = $used_traffic_bytes / pow(1024, 3);
         $remaining_traffic = $remaining_traffic_bytes / pow(1024, 3);
         $config = [];
-        if (in_array($panel['type'], ['marzban', 'marzneshin', 'x-ui_single', 'hiddify'])) {
+        if (isNodeXPanel($panel) || in_array($panel['type'], ['marzban', 'marzneshin', 'x-ui_single', 'hiddify'], true)) {
             if ($panel['sublink'] == "onsublink" && !empty($DataUserOut['subscription_url'])) {
                 $config[] = [
                     'type' => "link",

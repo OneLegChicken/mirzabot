@@ -1,5 +1,7 @@
 <?php
 
+require_once __DIR__ . '/payment_checkout.php';
+
 function customerOrderRows(PDO $pdo, string $owner, string $testName, int $page, ?int $paymentId = null): array
 {
     // Gateway and service timestamps are stored in Tehran local time; invoice timestamps are Unix seconds.
@@ -44,13 +46,17 @@ function customerOrderRows(PDO $pdo, string $owner, string $testName, int $page,
         ];
     }
 
-    $statement = $pdo->prepare("SELECT refs.source, refs.created, p.id_order, p.Payment_Method, p.payment_Status,
+    $statement = $pdo->prepare("SELECT refs.source, refs.created, p.id AS payment_id, p.id_order, p.Payment_Method, p.payment_Status,
+            p.checkout_url, p.message_id,
             p.price AS payment_price, p.gross_amount, p.fee_amount, p.order_type, p.fulfillment_status,
             p.id_invoice AS legacy_context, i.id_invoice, i.price_product, i.Status AS invoice_status,
+            CASE WHEN i.id_user = viewer.owner THEN i.id_invoice ELSE owned_service.id_invoice END AS view_invoice_id,
+            CASE WHEN i.id_user = viewer.owner THEN i.Status ELSE owned_service.Status END AS view_invoice_status,
             s.id AS service_id, s.type AS service_type, s.status AS service_status, s.price AS service_price,
-            s.payable_amount, COALESCE(CASE WHEN i.id_user = :display_owner THEN i.username END, s.username) AS service_name
+            s.payable_amount, COALESCE(CASE WHEN i.id_user = viewer.owner THEN i.username END, s.username) AS service_name
         FROM (SELECT * FROM ($references) AS orders
               ORDER BY created DESC, source, reference DESC LIMIT :size OFFSET :offset) AS refs
+        CROSS JOIN (SELECT :display_owner AS owner) AS viewer
         LEFT JOIN payment_report p ON refs.source = 'payment' AND p.id = refs.reference
         LEFT JOIN invoice i ON i.id_invoice = CASE WHEN refs.source = 'invoice' THEN refs.reference ELSE (
             SELECT related.id_invoice FROM invoice related
@@ -62,6 +68,11 @@ function customerOrderRows(PDO $pdo, string $owner, string $testName, int $page,
             WHERE related.id_payment = p.id_order AND related.id_user = p.id_user
             ORDER BY related.id DESC LIMIT 1
         ) END
+        LEFT JOIN invoice owned_service ON owned_service.id_user = viewer.owner AND owned_service.username = s.username
+          AND owned_service.id_invoice = COALESCE(p.delivery_invoice_id,
+            JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(s.value), s.value, '{}'), '$.id_invoice')),
+            (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(candidate.id_invoice) END FROM invoice candidate
+             WHERE candidate.id_user = s.id_user AND candidate.username = s.username))
         ORDER BY refs.created DESC, refs.source, refs.reference DESC");
     foreach ($params as $name => $value) {
         $statement->bindValue(':' . $name, $value, is_int($value) ? PDO::PARAM_INT : PDO::PARAM_STR);
@@ -101,6 +112,31 @@ function recordedPaymentAmount($base, $fee, $gross): float
     return (float) $gross > 0 ? (float) $gross : (float) $base + (float) $fee;
 }
 
+function customerOrderDelivery(array $order, string $type): ?string
+{
+    if ($order['source'] !== 'payment') {
+        return $type . 'Ready';
+    }
+    if (strtolower((string) $order['payment_Status']) !== 'paid') {
+        return null;
+    }
+    return match ($order['fulfillment_status']) {
+        'fulfilled' => $type . 'Ready',
+        'wallet_refunded' => 'walletRefunded',
+        'wallet_credited' => 'walletCredited',
+        'pending', 'queued', 'processing' => 'fulfillmentPending',
+        'review' => 'fulfillmentReview',
+        default => match (true) {
+            $order['service_status'] === 'paid' => $type . 'Ready',
+            $order['service_status'] === 'failed' => 'fulfillmentFailed',
+            in_array($order['invoice_status'], [
+                'active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold', 'archivedbyuser', 'disablebyadmin',
+            ], true) => 'buyReady',
+            default => null,
+        },
+    };
+}
+
 function customerOrderText(array $order, array $labels): string
 {
     $esc = static fn($value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -122,25 +158,6 @@ function customerOrderText(array $order, array $labels): string
             'reject' => 'rejected',
             default => 'unknown',
         };
-        $delivery = null;
-        if ($state === 'approved') {
-            $delivery = match ($order['fulfillment_status']) {
-                'fulfilled' => $type . 'Ready',
-                'wallet_refunded' => 'walletRefunded',
-                'wallet_credited' => 'walletCredited',
-                'pending', 'queued', 'processing' => 'fulfillmentPending',
-                'review' => 'fulfillmentReview',
-                // For older rows infer delivery only when the linked record supports it.
-                default => match (true) {
-                    $order['service_status'] === 'paid' => $type . 'Ready',
-                    $order['service_status'] === 'failed' => 'fulfillmentFailed',
-                    in_array($order['invoice_status'], [
-                        'active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold', 'archivedbyuser', 'disablebyadmin',
-                    ], true) => 'buyReady',
-                    default => null,
-                },
-            };
-        }
     } else {
         $purchase = $order['source'] === 'invoice';
         $type = $purchase ? 'buy' : $order['service_type'];
@@ -149,12 +166,13 @@ function customerOrderText(array $order, array $labels): string
         $recordedAmount = !$purchase && $type === 'extend_user' && $order['payable_amount'] === null;
         $method = $labels['wallet'];
         $state = 'paidWallet';
-        $delivery = $type . 'Ready';
     }
 
+    $delivery = customerOrderDelivery($order, $type);
     $lines = [
         '🔹 <b>' . ($labels[$type] ?? $labels['payment']) . '</b> · ' . $esc($method),
         sprintf($labels['tracking'], $esc($code)),
+        sprintf($labels['date'], (int) $order['created'] > 0 ? jdate('Y/m/d H:i', (int) $order['created']) : $labels['dateUnknown']),
         sprintf($labels[$recordedAmount ? 'recordedAmount' : 'amount'], number_format((float) $amount)),
         $labels[$state],
     ];
@@ -165,6 +183,82 @@ function customerOrderText(array $order, array $labels): string
         $lines[] = sprintf($labels['serviceName'], $esc($order['service_name']));
     }
     return implode("\n", $lines);
+}
+
+function customerOrderNextAction(array $order, array $labels, bool $supportEnabled): ?array
+{
+    $payment = $order['source'] === 'payment';
+    $id = (int) ($order['payment_id'] ?? 0);
+    $status = strtolower((string) $order['payment_Status']);
+    $method = $order['Payment_Method'];
+    if ($payment && $status === 'unpaid'
+        && (($method === 'DigiPay credit' && digipayCheckoutEnabled() && preg_match('/\A[a-f0-9]{20}\z/', $order['id_order']))
+            || customerPaymentUrl($order['checkout_url']) !== null
+            || (in_array($method, ['cart to cart', 'arze digital offline'], true) && (int) $order['message_id'] > 0))) {
+        return ['text' => $labels['continuePayment'], 'callback_data' => "trackresume:$id", 'style' => 'primary'];
+    }
+    if ($payment && $status === 'waiting') {
+        return ['text' => $labels['refresh'], 'callback_data' => "trackpay:$id"];
+    }
+    $type = $payment ? trackedPaymentType($order) : ($order['source'] === 'invoice' ? 'buy' : $order['service_type']);
+    $delivery = customerOrderDelivery($order, $type);
+    if (in_array($delivery, ['buyReady', 'extend_userReady', 'extra_userReady', 'extra_time_userReady'], true)) {
+        $invoice = $order['view_invoice_id'];
+        $visible = in_array($order['view_invoice_status'], CUSTOMER_VISIBLE_SERVICE_STATUSES, true);
+        $suffix = $order['view_invoice_status'] === 'archivedbyuser' ? ':archived:1' : '';
+        if ($invoice !== null && preg_match('/\A\w+\z/', $invoice) && ($visible || $suffix !== '')
+            && strlen("product_$invoice$suffix") <= 64) {
+            return ['text' => $labels['viewService'], 'callback_data' => "product_$invoice$suffix", 'style' => 'primary'];
+        }
+    }
+    if (in_array($delivery, ['topupReady', 'walletRefunded', 'walletCredited'], true)) {
+        return ['text' => $labels['viewWallet'], 'callback_data' => 'account'];
+    }
+    return $supportEnabled ? ['text' => $labels['support'], 'callback_data' => 'supportbtns'] : null;
+}
+
+function resumeCustomerPayment(PDO $pdo, string $owner, int $paymentId, array $messages): bool
+{
+    $statement = $pdo->prepare("SELECT id_order, Payment_Method, checkout_url, message_id, price, fee_amount, gross_amount FROM payment_report
+        WHERE id = ? AND id_user = ? AND payment_Status = 'Unpaid' AND COALESCE(bottype, '') = ''");
+    $statement->execute([$paymentId, $owner]);
+    $payment = $statement->fetch(PDO::FETCH_ASSOC);
+    if (!$payment) {
+        return false;
+    }
+    $labels = $messages['users']['orderTracking'];
+    $order = $payment['id_order'];
+    $method = $payment['Payment_Method'];
+    $keyboard = [];
+    if ($method === 'DigiPay credit' && preg_match('/\A[a-f0-9]{20}\z/', $order)) {
+        if (!digipayCheckoutEnabled()) {
+            return false;
+        }
+        [$text, $markup] = digipayTermsView($payment, $messages['users']['checkout']);
+        sendmessage($owner, $text, $markup, 'HTML');
+        return true;
+    } elseif (($url = customerPaymentUrl($payment['checkout_url'])) !== null) {
+        if ($method === 'Currency Rial 3') {
+            step('getvoocherx', $owner);
+            savedata('clear', 'id_payment', $order);
+        }
+        $keyboard[] = [['text' => $labels['continuePayment'], 'url' => $url, 'style' => 'primary']];
+    } elseif (in_array($method, ['cart to cart', 'arze digital offline'], true) && (int) $payment['message_id'] > 0) {
+        $receipt = $method === 'cart to cart' ? 'sendresidcart-' : 'sendresidarze-';
+        $button = $method === 'cart to cart' ? 'paidSendReceipt' : 'sendDepositLink';
+        $response = telegram('copyMessage', [
+            'chat_id' => $owner, 'from_chat_id' => $owner, 'message_id' => (int) $payment['message_id'],
+            'reply_markup' => json_encode(['inline_keyboard' => [[
+                ['text' => $messages['keyboard'][$button], 'callback_data' => $receipt . $order],
+            ]]]),
+        ]);
+        return !empty($response['ok']);
+    } else {
+        return false;
+    }
+    sendmessage($owner, sprintf($labels['tracking'], htmlspecialchars($order, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')),
+        json_encode(['inline_keyboard' => $keyboard]), 'HTML');
+    return true;
 }
 
 function customerOrderReceiptKeyboard(array $labels, int $paymentId): string
@@ -184,7 +278,7 @@ function saveCustomerPaymentReceipt(PDO $pdo, array $payment, string $owner, ?st
     return $statement->rowCount() === 1;
 }
 
-function showCustomerOrders(PDO $pdo, string $owner, int $messageId, array $messages, int $page, ?int $paymentId): void
+function showCustomerOrders(PDO $pdo, string $owner, int $messageId, array $messages, int $page, ?int $paymentId, bool $supportEnabled): void
 {
     $labels = $messages['users']['orderTracking'];
     $orders = customerOrderRows($pdo, $owner, $messages['common']['labels']['testServiceName'], $page, $paymentId);
@@ -196,6 +290,18 @@ function showCustomerOrders(PDO $pdo, string $owner, int $messageId, array $mess
     } else {
         foreach (array_slice($orders, 0, 5) as $order) {
             $text .= "\n\n" . customerOrderText($order, $labels);
+            $action = customerOrderNextAction($order, $labels, $supportEnabled);
+            if ($action !== null && ($paymentId === null || $action['callback_data'] !== "trackpay:$paymentId")) {
+                if ($paymentId === null) {
+                    $code = match ($order['source']) {
+                        'payment' => $order['id_order'],
+                        'invoice' => $order['id_invoice'],
+                        default => 'S-' . $order['service_id'],
+                    };
+                    $action['text'] .= ' · ' . $code;
+                }
+                $rows[] = [$action];
+            }
         }
     }
     if ($paymentId !== null) {

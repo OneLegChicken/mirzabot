@@ -70,6 +70,7 @@ function pay_payment(array $data, string $method): void
     if (!$payment) {
         sendJsonResponse(false, "payment not found", [], 200);
     }
+    unset($payment['checkout_url']);
     sendJsonResponse(true, "Successful", $payment, 200);
 }
 

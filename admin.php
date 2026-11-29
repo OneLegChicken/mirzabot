@@ -107,6 +107,39 @@ if ($adminrulecheck['rule'] != "administrator") {
         return;
     }
 }
+$cleanupRequested = $datain === '' && $text === $textbotlang['Admin']['report']['btnOptimize'];
+if ($cleanupRequested || in_array($datain, ['cleanupsettings', 'cleanuppreview', 'cleanupconfirm', 'optimizebot'], true)) {
+    if ($adminrulecheck['rule'] !== 'administrator' || $Chat_type !== 'private') {
+        return;
+    }
+    require_once __DIR__ . '/admin_cleanup.php';
+    if ($datain !== '') {
+        telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id]);
+    }
+    if ($cleanupRequested || $datain === 'cleanupsettings') {
+        [$cleanupText, $cleanupKeyboard] = cleanupSettingsView($setting, $textbotlang);
+    } else {
+        $now = time();
+        $plan = manualCleanupPlan($textbotlang['common']['labels']['testServiceName'], $now);
+        if ($datain === 'cleanupconfirm') {
+            $counts = runManualCleanup($pdo, $plan);
+            $pdo->query("OPTIMIZE TABLE invoice, payment_report, logs_api")->fetchAll();
+            $cleanupText = sprintf($textbotlang['Admin']['report']['optimizeResult'], ...$counts);
+            $cleanupKeyboard = null;
+            $log = 'optimize_' . implode('_', $counts) . "_$now";
+            $path = __DIR__ . '/storage/log.txt';
+            @file_put_contents($path, "\n" . $log, @filesize($path) > 5 * 1024 * 1024 ? 0 : FILE_APPEND);
+        } else {
+            [$cleanupText, $cleanupKeyboard] = manualCleanupPreview($pdo, $plan, $textbotlang);
+        }
+    }
+    if ($cleanupRequested) {
+        sendmessage($from_id, $cleanupText, $cleanupKeyboard, 'HTML');
+    } else {
+        Editmessagetext($from_id, $message_id, $cleanupText, $cleanupKeyboard, 'HTML');
+    }
+    return;
+}
 $openDeliveryQueue = $datain === '' && $text === $textbotlang['Admin']['deliveryQueue']['button'];
 $deliveryAction = preg_match('/\Adelivery(queue|open|retry):([1-9][0-9]{0,9})\z/', $datain, $deliveryMatch);
 $deliveryResolution = preg_match('/\Adelivery(confirm|resolve):(delivered|refund):([1-9][0-9]{0,9})\z/', $datain, $deliveryMatchResolution);
@@ -5584,60 +5617,6 @@ if ($datain == "settimecornremove" && $adminrulecheck['rule'] == "administrator"
     $textpro = "{$user['Processing_value_one']}*$text";
     update("marzban_panel", "inbound_deactive", $textpro, "name_panel", $user['Processing_value']);
     step("home", $from_id);
-} elseif ($text == $textbotlang['Admin']['report']['btnOptimize'] && $adminrulecheck['rule'] == "administrator") {
-    $textoptimize = $textbotlang['Admin']['report']['optimizeWarning'];
-    $Response = json_encode([
-        'inline_keyboard' => [
-            [
-                ['text' => $textbotlang['keyboard']['confirmOptimize'], 'callback_data' => 'optimizebot'],
-            ],
-        ]
-    ]);
-    sendmessage($from_id, $textoptimize, $Response, 'HTML');
-} elseif ($datain == "optimizebot" && $adminrulecheck['rule'] == "administrator") {
-    #remove data
-    $pendingDelivery = "NOT EXISTS (SELECT 1 FROM payment_report p
-        WHERE (p.id_order = invoice.id_payment AND p.payment_Status IN ('Unpaid', 'waiting'))
-        OR (p.payment_Status = 'paid' AND (
-            (p.id_order = invoice.id_payment AND invoice.Status IN ('unpaid', 'Unsuccessful'))
-            OR ((p.id_order = invoice.id_payment OR p.delivery_invoice_id = invoice.id_invoice)
-                AND p.fulfillment_status IN ('queued', 'processing', 'pending', 'review')))))";
-    $testServiceName = $textbotlang['common']['labels']['testServiceName'];
-    $stmt = $pdo->prepare("SELECT id_user, discount_code FROM invoice WHERE Status IN ('unpaid', 'Unsuccessful') AND name_product != :mp11 AND CAST(time_sell AS UNSIGNED) < :olderThan AND $pendingDelivery AND discount_code IS NOT NULL AND discount_code != ''");
-    $stmt->execute([':mp11' => $testServiceName, ':olderThan' => time() - 86400]);
-    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $staleOrder) {
-        releaseDiscountCode($staleOrder['discount_code'], $staleOrder['id_user']);
-    }
-    $stmt = $pdo->prepare("DELETE FROM invoice WHERE Status IN ('unpaid', 'Unsuccessful') AND name_product != :mp11 AND CAST(time_sell AS UNSIGNED) < :olderThan AND $pendingDelivery");
-    $stmt->execute([':mp11' => $testServiceName, ':olderThan' => time() - 86400]);
-    $countunpiadorder = $stmt->rowCount();
-    $stmt = $pdo->prepare("DELETE FROM invoice WHERE Status IN ('disabled', 'disabledn', 'disablebyadmin') AND $pendingDelivery AND name_product != :mp12");
-    $stmt->execute([':mp12' => $testServiceName]);
-    $countdisableorder = $stmt->rowCount();
-    $stmt = $pdo->prepare("DELETE FROM invoice WHERE Status = 'removebyadmin' AND $pendingDelivery");
-    $stmt->execute();
-    $countremoveadminorder = $stmt->rowCount();
-    $stmt = $pdo->prepare("DELETE FROM invoice WHERE Status IN ('disabled', 'disabledn', 'disablebyadmin') AND $pendingDelivery AND name_product = :mp13");
-    $stmt->execute([':mp13' => $testServiceName]);
-    $countdisableordtester = $stmt->rowCount();
-    $stmt = $pdo->prepare("DELETE FROM invoice WHERE Status = 'removebyuser' AND $pendingDelivery");
-    $stmt->execute();
-    $countremoveuserorder = $stmt->rowCount();
-    $stmt = $pdo->prepare("DELETE FROM invoice WHERE Status IN ('removeTime', 'removevolume') AND $pendingDelivery");
-    $stmt->execute();
-    $countexpiredorder = $stmt->rowCount();
-    $stmt = $pdo->prepare("DELETE FROM payment_report WHERE payment_Status = 'expire'");
-    $stmt->execute();
-    $countexpiredpayment = $stmt->rowCount();
-    $stmt = $pdo->prepare("DELETE FROM logs_api WHERE time < :olderThan");
-    $stmt->execute([':olderThan' => date('Y/m/d H:i:s', time() - 7 * 86400)]);
-    $countapilogs = $stmt->rowCount();
-    $pdo->query("OPTIMIZE TABLE invoice, payment_report, logs_api")->fetchAll();
-    $optimizebot = sprintf($textbotlang['Admin']['report']['optimizeResult'], $countunpiadorder, $countdisableorder, $countremoveadminorder, $countdisableordtester, $countremoveuserorder, $countexpiredorder, $countexpiredpayment, $countapilogs);
-    Editmessagetext($from_id, $message_id, $optimizebot, null);
-    $time = time();
-    $logss = "optimize_{$countunpiadorder}_{$countdisableorder}_{$countremoveadminorder}_{$countdisableordtester}_{$countremoveuserorder}_{$countexpiredorder}_{$countexpiredpayment}_{$countapilogs}_$time";
-    @file_put_contents(__DIR__ . '/storage/log.txt', "\n" . $logss, @filesize(__DIR__ . '/storage/log.txt') > 5 * 1024 * 1024 ? 0 : FILE_APPEND);
 } elseif ($datain == "setlowbalancealert" && $adminrulecheck['rule'] == "administrator") {
     sendmessage($from_id, sprintf($textbotlang['Admin']['cronjob']['askLowBalanceAlert'], number_format(intval($setting['balance_value_alert']))), $backadmin, 'HTML');
     step("getlowbalancealert", $from_id);

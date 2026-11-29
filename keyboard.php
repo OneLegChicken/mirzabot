@@ -483,6 +483,9 @@ function featureCategoryKeyboard($categoryKey)
         $rows[] = $row;
     }
     array_push($rows, ...array_chunk($settingsButtons, 2));
+    if ($categoryKey === 'cron') {
+        $rows[] = [['text' => $textbotlang['Admin']['cleanup']['button'], 'callback_data' => 'cleanupsettings']];
+    }
     $categoryKeys = array_keys($featureCategories);
     $page = array_search($categoryKey, $categoryKeys);
     $pageCount = count($categoryKeys);
