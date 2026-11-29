@@ -309,10 +309,17 @@ if ($action !== '') {
 
         $values = mirza_install_config_values();
         $webhookUrl = 'https://' . $values['domainhosts'] . '/index.php';
-        $webhookSecret = mirza_install_webhook_secret($values);
-        $webhookTarget = $webhookSecret === ''
-            ? $webhookUrl
-            : $webhookUrl . '?secret=' . rawurlencode($webhookSecret);
+        require_once __DIR__ . '/../telegram_webhook.php';
+        try {
+            $webhookDatabase = mirza_install_webhook_database($values);
+            $webhookSecret = ensureMainWebhookHeaderSecret($webhookDatabase);
+            if ($webhookSecret === '') {
+                throw new RuntimeException('Webhook secret is unavailable.');
+            }
+        } catch (Throwable $exception) {
+            error_log('Could not initialize the webhook secret.');
+            mirza_install_json(['ok' => false, 'error' => 'آماده‌سازی وبهوک در دیتابیس انجام نشد. تنظیمات دیتابیس را بررسی کنید.'], 500);
+        }
         $reactivateUrl = 'https://' . $values['domainhosts'] . '/table.php';
 
         @file_put_contents(mirza_install_lock_file(), (string) time());
@@ -337,7 +344,8 @@ if ($action !== '') {
         $steps = [['status' => 'ok', 'label' => 'حذف پوشه install', 'detail' => 'نصب‌کننده از روی هاست پاک شد و مسدودسازی ربات برداشته شد']];
 
         $webhook = mirza_install_telegram($values['APIKEY'], 'setWebhook', [
-            'url' => $webhookTarget,
+            'url' => $webhookUrl,
+            'secret_token' => $webhookSecret,
             'max_connections' => 40,
         ]);
         if (!$webhook['ok']) {
@@ -349,6 +357,7 @@ if ($action !== '') {
                 'reactivate_url' => $reactivateUrl,
             ], 500);
         }
+        clearMainLegacyWebhookSecret($webhookDatabase);
 
         $steps[] = ['status' => 'ok', 'label' => 'تنظیم وبهوک تلگرام', 'detail' => $webhookUrl];
 

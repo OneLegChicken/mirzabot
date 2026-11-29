@@ -2,6 +2,7 @@
 require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/../function.php';
 require_once __DIR__ . '/utils.php';
+require_once __DIR__ . '/../miniapp_session.php';
 $textbotlang = languagechange();
 require_once __DIR__ . '/../botapi.php';
 require_once __DIR__ . '/../panels.php';
@@ -9,6 +10,7 @@ require_once __DIR__ . '/../jdf.php';
 require_once __DIR__ . '/../keyboard.php';
 
 header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store');
 date_default_timezone_set('Asia/Tehran');
 ini_set('default_charset', 'UTF-8');
 ini_set('error_log', 'error_log');
@@ -45,21 +47,10 @@ if (!is_array($data)) {
 
 $data = sanitize_recursive($data);
 
-$authorization = (string) (headerValue($headers, 'Authorization') ?? '');
-$tokencheck = preg_match('/^\s*Bearer\s+(\S+)\s*$/i', $authorization, $bearerMatch) ? $bearerMatch[1] : '';
-if ($tokencheck === '') {
-    http_response_code(403);
-    echo json_encode([
-        'status' => false,
-        'msg' => "Token invalid",
-    ]);
-    return;
-}
-
 // Authenticate before touching anything else: the session token, not the
 // client-supplied user_id, decides whose account this request acts on.
-$usercheck = select('user', "*", "token", $tokencheck, "select");
-if (!$usercheck || !is_string($usercheck['token']) || !hash_equals($usercheck['token'], $tokencheck)) {
+$usercheck = getMiniAppSessionUser($pdo, (string) (headerValue($headers, 'Authorization') ?? ''), time());
+if ($usercheck === null) {
     http_response_code(403);
     echo json_encode([
         'status' => false,
@@ -303,7 +294,7 @@ function mini_service(array $data, string $method): void
 
 function mini_user_info(array $data, string $method): void
 {
-    global $pdo, $textbotlang, $tokencheck;
+    global $pdo, $textbotlang, $usercheck;
 
     if ($method !== "GET") {
         echo json_encode([
@@ -312,7 +303,7 @@ function mini_user_info(array $data, string $method): void
         ]);
         return;
     }
-    $user_info = select("user", "*", "token", $tokencheck, "select");
+    $user_info = $usercheck;
     if ($user_info) {
         if ($user_info['codeInvitation'] == null) {
             $randomString = bin2hex(random_bytes(4));
@@ -369,7 +360,7 @@ function mini_user_info(array $data, string $method): void
 
 function mini_countries(array $data, string $method): void
 {
-    global $pdo, $setting, $tokencheck;
+    global $pdo, $setting, $usercheck;
 
     if ($method !== "GET") {
         echo json_encode([
@@ -378,7 +369,7 @@ function mini_countries(array $data, string $method): void
         ]);
         return;
     }
-    $user_info = select("user", "*", "token", $tokencheck, "select");
+    $user_info = $usercheck;
     if ($user_info) {
         $stmt = $pdo->prepare("SELECT * FROM marzban_panel WHERE status = 'active' AND (agent = :agent OR agent = 'all') AND type != 'Manualsale' ORDER BY display_order, id");
         $stmt->bindParam(':agent', $user_info['agent']);
@@ -430,7 +421,7 @@ function mini_countries(array $data, string $method): void
 
 function mini_categories(array $data, string $method): void
 {
-    global $pdo, $setting, $tokencheck;
+    global $pdo, $setting, $usercheck;
 
     if ($method !== "GET") {
         echo json_encode([
@@ -439,7 +430,7 @@ function mini_categories(array $data, string $method): void
         ]);
         return;
     }
-    $user_info = select("user", "*", "token", $tokencheck, "select");
+    $user_info = $usercheck;
     if ($user_info) {
         $setting = config_all('setting');
         if ($setting['statuscategorygenral'] == "offcategorys") {
@@ -490,7 +481,7 @@ function mini_categories(array $data, string $method): void
 
 function mini_time_ranges(array $data, string $method): void
 {
-    global $pdo, $setting, $textbotlang, $tokencheck;
+    global $pdo, $setting, $textbotlang, $usercheck;
 
     if ($method !== "GET") {
         echo json_encode([
@@ -499,7 +490,7 @@ function mini_time_ranges(array $data, string $method): void
         ]);
         return;
     }
-    $user_info = select("user", "*", "token", $tokencheck, "select");
+    $user_info = $usercheck;
     if ($user_info) {
         $setting = config_all('setting');
         if ($setting['statuscategory'] == "offcategory") {
@@ -638,7 +629,7 @@ function mini_time_ranges(array $data, string $method): void
 
 function mini_services(array $data, string $method): void
 {
-    global $pdo, $tokencheck;
+    global $pdo, $usercheck;
 
     if ($method !== "GET") {
         echo json_encode([
@@ -648,7 +639,7 @@ function mini_services(array $data, string $method): void
         return;
     }
     $product_list = [];
-    $user_info = select("user", "*", "token", $tokencheck, "select");
+    $user_info = $usercheck;
     if ($user_info) {
         $panel = select("marzban_panel", "*", "code_panel", $data['id_panel'], "select");
         if (empty($panel)) {
@@ -733,7 +724,7 @@ function mini_services(array $data, string $method): void
 
 function mini_custom_price(array $data, string $method): void
 {
-    global $tokencheck;
+    global $usercheck;
 
     if ($method !== "GET") {
         echo json_encode([
@@ -742,7 +733,7 @@ function mini_custom_price(array $data, string $method): void
         ]);
         return;
     }
-    $user_info = select("user", "*", "token", $tokencheck, "select");
+    $user_info = $usercheck;
     if ($user_info) {
         $panel = select("marzban_panel", "*", "code_panel", $data['id_panel'], "select");
         if (empty($panel)) {

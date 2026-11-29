@@ -38,6 +38,7 @@ return [
         status_cron VARCHAR(20) NULL DEFAULT '1',
         expire VARCHAR(100) NULL,
         token VARCHAR(100) NULL,
+        miniapp_token_expires_at BIGINT UNSIGNED NULL,
         lang VARCHAR(5) NULL DEFAULT 'fa'
         SQL,
     'columns' => [
@@ -68,6 +69,7 @@ return [
         ['status_cron', '1', 'VARCHAR(20)'],
         ['expire', null, 'VARCHAR(100)'],
         ['token', null, 'VARCHAR(100)'],
+        ['miniapp_token_expires_at', null, 'BIGINT UNSIGNED NULL'],
         ['lang', 'fa', 'varchar(5)'],
         ['low_balance_alert_sent', '0', 'TINYINT(1)'],
     ],

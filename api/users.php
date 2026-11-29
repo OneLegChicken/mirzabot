@@ -117,6 +117,7 @@ function usr_user(array $data, string $method): void
         $bot_agent = select("botsaz", "*", "id_user", $data['chat_id'], "select");
         $list_panel = [];
         if ($bot_agent) {
+            unset($bot_agent['bot_token'], $bot_agent['webhook_secret'], $bot_agent['webhook_header_secret']);
             $stmt = $pdo->prepare("SELECT * FROM marzban_panel WHERE status = 'active' ORDER BY display_order, id");
             $stmt->execute();
             while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
@@ -637,8 +638,6 @@ function usr_active_bot_agent(array $data, string $method): void
         sendJsonResponse(false, "unable to create bot files", [], 500);
     }
     $agent_secret = bin2hex(random_bytes(24));
-    setAgentWebhook($data['token'], $data['chat_id'], $botUsername, $agent_secret);
-    file_get_contents(sprintf($textbotlang['Admin']['agentbot']['activatedUrl'], $data['token'], $data['chat_id']));
     $datasetting = json_encode(array(
         "minpricetime" => 4000,
         "pricetime" => 4000,
@@ -650,7 +649,7 @@ function usr_active_bot_agent(array $data, string $method): void
         'show_product' => true,
     ));
     $value = "{}";
-    $stmt = $pdo->prepare("INSERT INTO botsaz (id_user,bot_token,admin_ids,username,time,setting,hide_panel,webhook_secret) VALUES (:id_user,:bot_token,:admin_ids,:username,:time,:setting,:hide_panel,:webhook_secret)");
+    $stmt = $pdo->prepare("INSERT INTO botsaz (id_user,bot_token,admin_ids,username,time,setting,hide_panel,webhook_header_secret) VALUES (:id_user,:bot_token,:admin_ids,:username,:time,:setting,:hide_panel,:webhook_header_secret)");
     $stmt->execute([
         ':id_user' => $data['chat_id'],
         ':bot_token' => $data['token'],
@@ -659,8 +658,12 @@ function usr_active_bot_agent(array $data, string $method): void
         ':time' => date('Y/m/d H:i:s'),
         ':setting' => $datasetting,
         ':hide_panel' => $value,
-        ':webhook_secret' => $agent_secret,
+        ':webhook_header_secret' => $agent_secret,
     ]);
+    if (empty(setAgentWebhook($data['token'], $data['chat_id'], $botUsername, $agent_secret)['ok'])) {
+        sendJsonResponse(false, "Agent saved; webhook registration failed", [], 502);
+    }
+    telegram('sendMessage', ['chat_id' => $data['chat_id'], 'text' => $textbotlang['Admin']['api']['agentActivated']], $data['token']);
     sendJsonResponse(true, "Successful");
 }
 

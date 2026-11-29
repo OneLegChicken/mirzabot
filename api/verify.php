@@ -3,8 +3,10 @@
 require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/../function.php';
 require_once __DIR__ . '/utils.php';
+require_once __DIR__ . '/../miniapp_session.php';
 
 header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store');
 date_default_timezone_set('Asia/Tehran');
 ini_set('default_charset', 'UTF-8');
 ini_set('error_log', 'error_log');
@@ -70,7 +72,7 @@ function validate_telegram_init_data($rawData, string $botToken): array
         throw new InvalidArgumentException('Telegram init data payload is empty');
     }
 
-    if (!isset($initData['hash'])) {
+    if (!is_string($initData['hash'] ?? null) || !preg_match('/\A[a-f0-9]{64}\z/', $initData['hash'])) {
         throw new InvalidArgumentException('Telegram init data is missing required signature');
     }
 
@@ -105,13 +107,8 @@ function validate_telegram_init_data($rawData, string $botToken): array
         throw new RuntimeException('User verification failed');
     }
 
-    $authDate = isset($initData['auth_date']) ? (int) $initData['auth_date'] : 0;
-    if ($authDate <= 0) {
-        throw new RuntimeException('Telegram init data is missing auth_date');
-    }
-    if (time() - $authDate > 86400) {
-        throw new RuntimeException('Telegram init data has expired');
-    }
+    $authDate = filter_var($initData['auth_date'] ?? null, FILTER_VALIDATE_INT) ?: 0;
+    $expiresAt = miniAppSessionExpiration($authDate, time());
 
     $userRaw = $initData['user'] ?? null;
     if (is_string($userRaw)) {
@@ -126,7 +123,7 @@ function validate_telegram_init_data($rawData, string $botToken): array
         throw new RuntimeException('User data is missing or malformed in init data');
     }
 
-    return $userData;
+    return ['user' => $userData, 'expires_at' => $expiresAt];
 }
 
 $rawInput = file_get_contents('php://input');
@@ -218,11 +215,11 @@ if ($candidates === []) {
 }
 
 $lastException = null;
-$userData = null;
+$verification = null;
 
 foreach ($candidates as $candidate) {
     try {
-        $userData = validate_telegram_init_data($candidate, $APIKEY);
+        $verification = validate_telegram_init_data($candidate, $APIKEY);
         break;
     } catch (InvalidArgumentException $exception) {
         $lastException = $exception;
@@ -233,7 +230,7 @@ foreach ($candidates as $candidate) {
     }
 }
 
-if ($userData === null) {
+if ($verification === null) {
     $message = $lastException ? $lastException->getMessage() : 'Telegram init data is missing or invalid';
     $statusCode = $lastException instanceof RuntimeException ? 403 : 400;
 
@@ -244,7 +241,7 @@ if ($userData === null) {
     ]);
 }
 
-$userId = $userData['id'];
+$userId = $verification['user']['id'];
 $userRecord = select('user', '*', 'id', $userId, 'select');
 
 if (!$userRecord) {
@@ -256,9 +253,9 @@ if (!$userRecord) {
 }
 
 try {
-    $randomString = bin2hex(random_bytes(20));
+    $sessionToken = issueMiniAppSession($pdo, (string) $userId, $verification['expires_at']);
 } catch (Exception $exception) {
-    error_log('Failed to generate random token: ' . $exception->getMessage());
+    error_log('Failed to issue Mini App session.');
     respond_json(500, [
         'status' => false,
         'msg' => 'Failed to generate session token',
@@ -266,10 +263,9 @@ try {
     ]);
 }
 
-update('user', 'token', $randomString, 'id', $userId);
-
 respond_json(200, [
     'status' => true,
     'msg' => 'User verified',
-    'token' => $randomString,
+    'token' => $sessionToken,
+    'expires_at' => $verification['expires_at'],
 ]);

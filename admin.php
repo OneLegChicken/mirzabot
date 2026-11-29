@@ -107,6 +107,36 @@ if ($adminrulecheck['rule'] != "administrator") {
         return;
     }
 }
+$apiCredentialMenu = $datain === '' && $text === $textbotlang['keyboard']['apiToken'];
+if ($apiCredentialMenu || in_array($datain, ['api-credential-read', 'api-credential-write'], true)) {
+    if ($adminrulecheck['rule'] !== 'administrator' || $Chat_type !== 'private') {
+        return;
+    }
+    $labels = $textbotlang['Admin']['api'];
+    if ($apiCredentialMenu) {
+        $markup = json_encode(['inline_keyboard' => [
+            [['text' => $labels['readCredential'], 'callback_data' => 'api-credential-read']],
+            [['text' => $labels['writeCredential'], 'callback_data' => 'api-credential-write']],
+        ]]);
+        sendmessage($from_id, $labels['credentialMenu'], $markup, 'HTML');
+    } else {
+        require_once __DIR__ . '/management_api.php';
+        telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id]);
+        $scope = $datain === 'api-credential-read' ? 'read' : 'write';
+        $token = rotateManagementApiCredential($pdo, $scope);
+        telegram('sendMessage', [
+            'chat_id' => $from_id,
+            'text' => sprintf($labels['token'], $token) . "\n\n" . $labels[$scope . 'CredentialIssued'],
+            'parse_mode' => 'HTML',
+            'protect_content' => true,
+            'reply_markup' => json_encode(['inline_keyboard' => [[
+                ['text' => $labels['copyCredential'], 'copy_text' => ['text' => $token]],
+            ]]]),
+        ]);
+        sendmessage($from_id, sprintf($labels['docsLink'], "https://$domainhostsEscaped/api/index.html"), null, 'HTML');
+    }
+    return;
+}
 $cleanupRequested = $datain === '' && $text === $textbotlang['Admin']['report']['btnOptimize'];
 if ($cleanupRequested || in_array($datain, ['cleanupsettings', 'cleanuppreview', 'cleanupconfirm', 'optimizebot'], true)) {
     if ($adminrulecheck['rule'] !== 'administrator' || $Chat_type !== 'private') {
@@ -5155,12 +5185,6 @@ if ($datain == "settimecornremove" && $adminrulecheck['rule'] == "administrator"
     $typepanel = select("marzban_panel", "*", "name_panel", $user['Processing_value'], "select");
     outtypepanel($typepanel['type'], $textbotlang['Admin']['algorithmExtend']['saveData']);
     step('home', $from_id);
-} elseif ($text == $textbotlang['keyboard']['apiToken'] && $adminrulecheck['rule'] == "administrator") {
-    $token = bin2hex(random_bytes(16));
-    config_set('setting', "api_token", $token);
-    sendmessage($from_id, sprintf($textbotlang['Admin']['api']['token'], $token), null, 'HTML');
-    $apiDocsUrl = "https://$domainhostsEscaped/api/index.html";
-    sendmessage($from_id, sprintf($textbotlang['Admin']['api']['docsLink'], $apiDocsUrl), null, 'HTML');
 } elseif ($text == $textbotlang['keyboard']['activateWebPanel'] && $adminrulecheck['rule'] == "administrator") {
     $randomString = bin2hex(random_bytes(6));
     update("admin", "username", $from_id, "id_admin", $from_id);
@@ -8327,8 +8351,6 @@ if (isset($update["inline_query"])) {
         return;
     }
     $agent_secret = bin2hex(random_bytes(24));
-    setAgentWebhook($userdate['token'], $userdate['id_user'], $userdate['username'], $agent_secret);
-    file_get_contents(sprintf($textbotlang['Admin']['agentbot']['activatedUrlAlt'], $userdate['token'], $userdate['id_user']));
     $datasetting = json_encode(array(
         "minpricetime" => 4000,
         "pricetime" => 4000,
@@ -8340,7 +8362,7 @@ if (isset($update["inline_query"])) {
         'show_product' => true,
     ));
     $value = "{}";
-    $stmt = $pdo->prepare("INSERT INTO botsaz (id_user,bot_token,admin_ids,username,time,setting,hide_panel,webhook_secret) VALUES (:id_user,:bot_token,:admin_ids,:username,:time,:setting,:hide_panel,:webhook_secret)");
+    $stmt = $pdo->prepare("INSERT INTO botsaz (id_user,bot_token,admin_ids,username,time,setting,hide_panel,webhook_header_secret) VALUES (:id_user,:bot_token,:admin_ids,:username,:time,:setting,:hide_panel,:webhook_header_secret)");
     $stmt->bindParam(':id_user', $userdate['id_user'], PDO::PARAM_STR);
     $stmt->bindParam(':bot_token', $userdate['token'], PDO::PARAM_STR);
     $stmt->bindParam(':admin_ids', $admin_ids);
@@ -8349,8 +8371,13 @@ if (isset($update["inline_query"])) {
     $stmt->bindParam(':time', $time, PDO::PARAM_STR);
     $stmt->bindParam(':setting', $datasetting, PDO::PARAM_STR);
     $stmt->bindParam(':hide_panel', $value, PDO::PARAM_STR);
-    $stmt->bindParam(':webhook_secret', $agent_secret, PDO::PARAM_STR);
+    $stmt->bindParam(':webhook_header_secret', $agent_secret, PDO::PARAM_STR);
     $stmt->execute();
+    if (empty(setAgentWebhook($userdate['token'], $userdate['id_user'], $userdate['username'], $agent_secret)['ok'])) {
+        sendmessage($from_id, $textbotlang['Admin']['api']['webhookFailed'], $keyboardadmin, 'HTML');
+        return;
+    }
+    telegram('sendMessage', ['chat_id' => $userdate['id_user'], 'text' => $textbotlang['Admin']['api']['agentActivated']], $userdate['token']);
     $texbot = sprintf($textbotlang['Admin']['agentbot']['created'], $userdate['username'], $userdate['token']);
     sendmessage($from_id, $texbot, $keyboardadmin, 'HTML');
 } elseif (preg_match('/removebotsell_(\w+)/', $datain, $datagetr)) {
@@ -9350,22 +9377,22 @@ if ($datain == "settimecornday" && $adminrulecheck['rule'] == "administrator") {
 } elseif ($text == $textbotlang['keyboard']['deleteAllHiddenPanels'] && $adminrulecheck['rule'] == "administrator") {
     update("product", "hide_panel", "{}", "id", $user['Processing_value']);
     sendmessage($from_id, $textbotlang['Admin']['managepanel']['hiddenPanelsCleared'], null, 'HTML');
-} elseif ($text == $textbotlang['keyboard']['reWebhookAgentBots']) {
+} elseif ($text == $textbotlang['keyboard']['reWebhookAgentBots'] && $adminrulecheck['rule'] === 'administrator' && $Chat_type === 'private') {
     $bots_agent = select("botsaz", "*", null, null, "fetchAll");
     if (count($bots_agent) == 0) {
         sendmessage($from_id, $textbotlang['Admin']['agentbot']['noneFound'], null, 'HTML');
         return;
     }
     sendmessage($from_id, $textbotlang['Admin']['agentbot']['webhookRunning'], null, 'HTML');
+    $failed = 0;
     foreach ($bots_agent as $bot) {
-        $agent_secret = (string) ($bot['webhook_secret'] ?? '');
-        if ($agent_secret === '') {
-            $agent_secret = bin2hex(random_bytes(24));
-            update("botsaz", "webhook_secret", $agent_secret, "bot_token", $bot['bot_token']);
+        if (!registerStoredAgentWebhook($bot)) {
+            $failed++;
         }
-        setAgentWebhook($bot['bot_token'], $bot['id_user'], $bot['username'], $agent_secret);
     }
-    sendmessage($from_id, $textbotlang['Admin']['agentbot']['webhookDone'], null, 'HTML');
+    $summary = $failed === 0 ? $textbotlang['Admin']['agentbot']['webhookDone']
+        : sprintf($textbotlang['Admin']['api']['agentWebhookFailed'], $failed);
+    sendmessage($from_id, $summary, null, 'HTML');
 } elseif (preg_match('/statuscronuser-(.*)/', $datain, $dataget)) {
     $id_user = $dataget[1];
     $user_status = select("user", "*", "id", $id_user);

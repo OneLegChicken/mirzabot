@@ -1858,6 +1858,15 @@ Status: approved (%s)',
                         'askFallbackName' => '📌 What name should be registered if the user has no username?',
                 ],
                 'api' => [
+                        'copyCredential' => 'Copy API key',
+                        'credentialMenu' => 'Choose the permissions for a new management API key. Each option replaces the previous key for that scope.',
+                        'readCredential' => 'Generate read-only key',
+                        'writeCredential' => 'Generate read/write key',
+                        'readCredentialIssued' => 'This key authorizes GET requests.',
+                        'writeCredentialIssued' => 'This key authorizes GET and POST requests. It replaces the previous read/write key and any old management key.',
+                        'webhookFailed' => 'The agent was saved, but Telegram did not register its webhook. Use the agent webhook settings to retry.',
+                        'agentWebhookFailed' => 'Could not migrate %d agent webhook(s). Check their installed files and Telegram connection.',
+                        'agentActivated' => 'Your bot was installed successfully.',
                         'token' => 'Your api token: <code>%s</code>',
                         'docsLink' => '📘 Full API reference:
 %s

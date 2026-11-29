@@ -62,6 +62,7 @@ $settingValues = [
     'text_edit' => null,
     'limitnumber' => json_encode(['free' => 100, 'all' => 100]),
     'webhook_secret' => '',
+    'webhook_header_secret' => '',
     'api_token' => '',
     'alert_balance' => '0',
     'balance_value_alert' => '10000',

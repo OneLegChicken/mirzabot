@@ -711,26 +711,13 @@ function mirza_install_is_configured(): bool
         && !mirza_install_is_placeholder($values['adminnumber']);
 }
 
-function mirza_install_webhook_secret(array $values): string
+function mirza_install_webhook_database(array $values): PDO
 {
-    try {
-        $dsn = 'mysql:host=' . $values['dbhost'] . ';dbname=' . $values['dbname'] . ';charset=utf8mb4';
-        $pdo = new PDO($dsn, $values['usernamedb'], $values['passworddb'], [
-            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-            PDO::ATTR_TIMEOUT => 10,
-        ]);
-
-        $statement = $pdo->prepare("INSERT INTO config (scope, name, value) VALUES ('setting', 'webhook_secret', ?) ON DUPLICATE KEY UPDATE value = IF(value IS NULL OR value = '', VALUES(value), value)");
-        $statement->execute([bin2hex(random_bytes(24))]);
-
-        $secret = $pdo->query("SELECT value FROM config WHERE scope = 'setting' AND name = 'webhook_secret'")->fetchColumn();
-    } catch (Throwable $exception) {
-        error_log('Unable to read the webhook secret from the database: ' . $exception->getMessage());
-
-        return '';
-    }
-
-    return is_string($secret) ? $secret : '';
+    $dsn = 'mysql:host=' . $values['dbhost'] . ';dbname=' . $values['dbname'] . ';charset=utf8mb4';
+    return new PDO($dsn, $values['usernamedb'], $values['passworddb'], [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_TIMEOUT => 10,
+    ]);
 }
 
 function mirza_install_write_config(array $values): array

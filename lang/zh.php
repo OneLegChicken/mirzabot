@@ -1858,6 +1858,15 @@ n2',
                         'askFallbackName' => '📌 如果用户没有用户名，应注册什么名称？',
                 ],
                 'api' => [
+                        'copyCredential' => '复制 API 密钥',
+                        'credentialMenu' => '请选择新管理 API 密钥的权限。每个选项会替换同一权限范围下的旧密钥。',
+                        'readCredential' => '生成只读密钥',
+                        'writeCredential' => '生成读写密钥',
+                        'readCredentialIssued' => '此密钥可用于 GET 请求。',
+                        'writeCredentialIssued' => '此密钥可用于 GET 和 POST 请求，并替换上一个读写密钥及旧管理密钥。',
+                        'webhookFailed' => '代理机器人已保存，但 Telegram 未能注册 Webhook。请在代理 Webhook 设置中重试。',
+                        'agentWebhookFailed' => '有 %d 个代理 Webhook 未能迁移，请检查已安装的文件和 Telegram 连接。',
+                        'agentActivated' => '您的机器人已成功安装。',
                         'token' => '您的 api 令牌：<code>%s</code>',
                         'docsLink' => '📘 完整 API 文档：
 %s

@@ -7,6 +7,7 @@ if (isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVER['SCRIPT_FILENAME']) 
 
 require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/../function.php';
+require_once __DIR__ . '/../management_api.php';
 
 if (!function_exists('getallheaders')) {
     function getallheaders(): array
@@ -62,39 +63,11 @@ function headerValue($headers, $name)
     return null;
 }
 
-function apiTokens()
-{
-    global $APIKEY;
-
-    $tokens = [];
-
-    $settingToken = trim((string) (config_all('setting', true)['api_token'] ?? ''));
-    if ($settingToken !== '') {
-        $tokens[] = $settingToken;
-    }
-
-    if (empty($tokens) && isset($APIKEY) && $APIKEY !== '') {
-        $tokens[] = (string) $APIKEY;
-    }
-
-    return $tokens;
-}
-
 function validateToken($headers)
 {
-    $provided = headerValue($headers, 'Token');
-    if ($provided === null) {
-        return false;
-    }
-
-    $provided = trim((string) $provided);
-    foreach (apiTokens() as $validToken) {
-        if (hash_equals($validToken, $provided)) {
-            return true;
-        }
-    }
-
-    return false;
+    global $APIKEY;
+    return managementApiCredentialMatches(config_all('setting'), headerValue($headers, 'Token'),
+        $_SERVER['REQUEST_METHOD'] ?? '', (string) $APIKEY);
 }
 
 function requireApiToken($headers)
@@ -170,8 +143,11 @@ function logApiRequest($headers, $data, $action)
             "INSERT IGNORE INTO logs_api (header, data, time, ip, actions) VALUES (?, ?, ?, ?, ?)"
         );
         $stmt->execute([
-            json_encode(array_diff_key(array_change_key_case((array) $headers), array_flip(['token', 'authorization', 'cookie']))),
-            json_encode(is_array($data) ? array_diff_key($data, array_flip(['password_panel', 'secret_code', 'token', 'api_token', 'password'])) : $data),
+            json_encode(array_diff_key(array_change_key_case((array) $headers), array_flip([
+                'token', 'authorization', 'cookie', 'referer', 'x-telegram-bot-api-secret-token',
+                'x-telegram-init-data', 'x-telegram-web-app-init-data', 'telegram-init-data',
+            ]))),
+            json_encode($action === 'save_setting_shop' ? [] : redactApiLogData($data)),
             date('Y/m/d H:i:s'),
             $_SERVER['REMOTE_ADDR'] ?? 'unknown',
             $action

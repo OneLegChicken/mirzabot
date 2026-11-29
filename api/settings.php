@@ -44,7 +44,7 @@ function setting_setting_info(array $data, string $method): void
     try {
         sendJsonResponse(true, "Successful", [
             'setting_shop' => config_all('shop'),
-            'setting_General' => config_all('setting')
+            'setting_General' => array_diff_key(config_all('setting'), array_flip(MANAGEMENT_API_PRIVATE_SETTINGS))
         ]);
     } catch (Exception $e) {
         error_log("Database error in setting: " . $e->getMessage());
@@ -75,7 +75,8 @@ function setting_save_setting_shop(array $data, string $method): void
                 config_set('shop', $row['name_value'], $value);
             } else {
                 $settingField = (string) $row['name_value'];
-                if (!preg_match('/^[A-Za-z0-9_]{1,64}$/', $settingField)) {
+                if (!preg_match('/^[A-Za-z0-9_]{1,64}$/', $settingField)
+                    || in_array(strtolower($settingField), MANAGEMENT_API_PRIVATE_SETTINGS, true)) {
                     sendJsonResponse(false, "invalid setting name", [], 200);
                 }
                 $columnCheck = $GLOBALS['pdo']->prepare('SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?');

@@ -8,15 +8,25 @@ foreach (['Marzban.php', 'marzneshin.php', 'hiddify.php', 'ibsng.php', 'mikrotik
     }
 }
 
-global $domainhosts;
-
 $setting = config_all('setting');
 if (intval($setting['Channel_Report'] ?? 0) != 0) {
     syncReportTopics($setting['Channel_Report'], languagechange());
 }
 
-$webhookSecret = ensureWebhookSecret();
-
-telegram('setWebhook', [
-    'url' => "https://$domainhosts/index.php?secret={$webhookSecret['secret']}",
-]);
+if (!registerMainTelegramWebhook()) {
+    http_response_code(502);
+    error_log('Telegram rejected webhook registration.');
+    exit(1);
+}
+if (PHP_SAPI === 'cli' && in_array('--agent-webhooks', $argv, true)) {
+    $failed = 0;
+    foreach (select('botsaz', '*', null, null, 'fetchAll') ?: [] as $bot) {
+        if (!registerStoredAgentWebhook($bot)) {
+            $failed++;
+        }
+    }
+    if ($failed > 0) {
+        fwrite(STDERR, "$failed agent webhook(s) could not be migrated.\n");
+        exit(1);
+    }
+}

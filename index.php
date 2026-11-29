@@ -5,6 +5,13 @@ ini_set('default_charset', 'UTF-8');
 ini_set('error_log', 'error_log');
 ini_set('memory_limit', '512M');
 require_once 'config.php';
+require_once 'function.php';
+$webhookSettings = config_all('setting');
+if (!checktelegramip() || !telegramWebhookRequestAllowed((string) ($webhookSettings['webhook_header_secret'] ?? ''),
+    (string) ($webhookSettings['webhook_secret'] ?? ''), $_SERVER, $_GET)) {
+    http_response_code(403);
+    exit('Unauthorized access');
+}
 require_once 'botapi.php';
 require_once 'jdf.php';
 require_once 'function.php';
@@ -15,13 +22,6 @@ require_once 'vendor/autoload.php';
 require_once 'panels.php';
 $textbotlang = languagechange();
 $text = restoreCustomEmojiLabel($text);
-#-----------telegram_ip_ranges------------#
-if (!checktelegramip())
-    die("Unauthorized access");
-#-----------end telegram_ip_ranges------------#
-$webhookSecret = ensureWebhookSecret();
-if (!$webhookSecret['created'] && $webhookSecret['secret'] !== '' && !webhookSecretMatches($webhookSecret['secret']))
-    die("Unauthorized access");
 if ($is_bot)
     return;
 $admin_ids = select("admin", "id_admin", null, null, "FETCH_COLUMN");
