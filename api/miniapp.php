@@ -26,6 +26,7 @@ if ($method == "GET") {
         'page' => isset($_GET['page']) && is_numeric($_GET['page']) && $_GET['page'] > 0 ? (int) $_GET['page'] : 1,
         'limit' => isset($_GET['limit']) && is_numeric($_GET['limit']) && $_GET['limit'] > 0 ? (int) $_GET['limit'] : 10,
         'q' => isset($_GET['q']) && is_string($_GET['q']) ? $_GET['q'] : null,
+        'filter' => is_string($_GET['filter'] ?? null) ? $_GET['filter'] : 'all',
         'username' => isset($_GET['username']) && is_string($_GET['username']) ? $_GET['username'] : null,
         'id_panel' => isset($_GET['country_id']) && is_string($_GET['country_id']) ? $_GET['country_id'] : "",
         'category_id' => isset($_GET['category_id']) && is_string($_GET['category_id']) ? $_GET['category_id'] : 0,
@@ -117,7 +118,7 @@ function mini_invoices(array $data, string $method): void
     $page = $data['page'];
     $user_id = $data['user_id'];
     $search = $data['q'];
-    $conditions = "id_user = :user_id AND Status IN ('" . implode("','", CUSTOMER_VISIBLE_SERVICE_STATUSES) . "')";
+    $conditions = 'id_user = :user_id AND ' . customerServiceFilterCondition($data['filter'] ?? 'all');
     $params = ['user_id' => $user_id];
     if ($search !== null) {
         $conditions .= " AND username LIKE :username";
@@ -128,8 +129,9 @@ function mini_invoices(array $data, string $method): void
     $countStmt->execute($params);
     $totalItems = (int) $countStmt->fetchColumn();
     $totalPages = (int) ceil($totalItems / $limit);
+    $page = min($page, max(1, $totalPages));
 
-    $stmt = $pdo->prepare("SELECT username, note, Status, panel_status, panel_expires_at, panel_checked_at
+    $stmt = $pdo->prepare("SELECT id_invoice, username, note, Status, panel_status, panel_expires_at, panel_checked_at
         FROM invoice WHERE $conditions ORDER BY time_sell DESC, id_invoice DESC LIMIT :limit OFFSET :offset");
     foreach ($params as $name => $value) {
         $stmt->bindValue(':' . $name, $value, PDO::PARAM_STR);
@@ -144,6 +146,8 @@ function mini_invoices(array $data, string $method): void
         $expiry = $invoice['panel_expires_at'] === null ? null : (int) $invoice['panel_expires_at'];
         $checkedAt = $invoice['panel_checked_at'] === null ? null : (int) $invoice['panel_checked_at'];
         $datauser[] = [
+            'id' => $invoice['id_invoice'],
+            'archived' => $invoice['Status'] === 'archivedbyuser',
             'username' => $invoice['username'],
             'status' => invoicePanelStatus($invoice),
             'last_checked_at' => $checkedAt,
@@ -167,6 +171,26 @@ function mini_invoices(array $data, string $method): void
             'limit' => $limit
         ]
     ]);
+}
+
+function mini_restore_service(array $data, string $method): void
+{
+    global $pdo, $textbotlang;
+
+    validateMethod('POST', $method);
+    $id = $data['invoice_id'] ?? null;
+    $owner = (string) $data['user_id'];
+    if (!is_string($id) || !preg_match('/\A\w{1,200}\z/', $id)) {
+        sendJsonResponse(false, $textbotlang['users']['status']['infoUnavailable'], [], 400);
+    }
+    $statement = $pdo->prepare("SELECT id_invoice, Status, panel_status FROM invoice
+        WHERE id_invoice = ? AND id_user = ? AND Status = 'archivedbyuser'");
+    $statement->execute([$id, $owner]);
+    $invoice = $statement->fetch(PDO::FETCH_ASSOC);
+    if (!$invoice || !restoreCustomerArchivedService($pdo, $invoice, $owner)) {
+        sendJsonResponse(false, $textbotlang['users']['status']['infoUnavailable'], [], 404);
+    }
+    sendJsonResponse(true, $textbotlang['users']['serviceList']['restored']);
 }
 
 function mini_service(array $data, string $method): void
@@ -1170,6 +1194,7 @@ function mini_purchase(array $data, string $method): void
 
 match ($action) {
     'invoices' => mini_invoices($data, $method),
+    'restore_service' => mini_restore_service($data, $method),
     'service' => mini_service($data, $method),
     'user_info' => mini_user_info($data, $method),
     'countries' => mini_countries($data, $method),

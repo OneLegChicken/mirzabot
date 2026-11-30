@@ -1,7 +1,7 @@
 #!/bin/bash
 # Repository and branch used by this fork's installer.
 INSTALL_REPO="OneLegChicken/mirzabot"
-INSTALL_BRANCH="main"
+INSTALL_BRANCH="codex/customer-experience"
 
 # Checking Root Access
 if [[ $EUID -ne 0 ]]; then
@@ -17,7 +17,7 @@ if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
         || { echo -e "\033[31m[ERROR]\033[0m Neither curl nor wget is available and apt install failed. Install curl manually and re-run."; exit 1; }
 fi
 
-INSTALL_LOG="/tmp/mirza_install.log"
+INSTALL_LOG="/root/mirza_install.log"
 
 export DEBIAN_FRONTEND=noninteractive
 export NEEDRESTART_MODE=a
@@ -314,13 +314,13 @@ function self_update_script() {
     local MASTER_PATH="/root/install.sh"
     local BIN_LINK="/usr/local/bin/mirza"
     local URL="https://raw.githubusercontent.com/${INSTALL_REPO}/${INSTALL_BRANCH}/install.sh"
-    local TEMP_FILE="/tmp/mirzabot_update.sh"
+    local TEMP_FILE
+    TEMP_FILE=$(mktemp /root/.mirza-installer.XXXXXXXX) || return 1
 
     # Make sure DNS works before reaching GitHub
     ensure_dns >/dev/null 2>&1
 
     echo -e "\e[33mChecking for the latest script version...\033[0m"
-    rm -f "$TEMP_FILE"
     curl -fsSL --max-time 15 -o "$TEMP_FILE" "$URL" 2>/dev/null \
         || wget -q -O "$TEMP_FILE" "$URL" 2>/dev/null
 
@@ -380,7 +380,7 @@ self_update_script "$@"
 BOT_DIR_DEFAULT="/var/www/html/mirzaprobotconfig"
 CONFIG_FILE_DEFAULT="$BOT_DIR_DEFAULT/config.php"
 GIT_REPO="$INSTALL_REPO"
-LATEST_CACHE="/tmp/.mirza_latest_version"
+LATEST_CACHE="/root/.mirza_latest_version"
 IP_CACHE="/tmp/.mirza_server_ip"
 
 # ── Resumable-install state engine ───────────────────────────
@@ -1039,6 +1039,45 @@ get_installed_version() {
     fi
 }
 
+installed_build_label() {
+    local directory="${1:-$BOT_DIR_DEFAULT}" kind ref commit
+    if [ -f "$directory/.mirza-build" ] && IFS=$'\t' read -r kind ref commit < "$directory/.mirza-build" &&
+        [[ "$kind" =~ ^(Branch|Release)$ && "$ref" =~ ^[A-Za-z0-9._/-]+$ && "$commit" =~ ^[a-f0-9]{40}$ ]]; then
+        printf '%s %s (%s)\n' "$kind" "$ref" "${commit:0:12}"
+    else
+        printf 'Source unknown (installed by an older installer)\n'
+    fi
+}
+
+select_build() {
+    local kind="$1" ref="$2" response commit refs
+    if ! [[ "$ref" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+        printf 'Invalid source name.\n' >&2
+        return 1
+    fi
+    if command -v git >/dev/null 2>&1; then
+        if [ "$kind" = Branch ]; then
+            refs=$(GIT_TERMINAL_PROMPT=0 timeout 12s git ls-remote "https://github.com/$GIT_REPO.git" "refs/heads/$ref")
+        else
+            refs=$(GIT_TERMINAL_PROMPT=0 timeout 12s git ls-remote "https://github.com/$GIT_REPO.git" "refs/tags/$ref" "refs/tags/$ref^{}")
+        fi
+        commit=$(awk -v ref="$ref" '$2 == "refs/heads/" ref || $2 == "refs/tags/" ref || $2 == "refs/tags/" ref "^{}" { commit = $1 } END { print commit }' <<< "$refs")
+    fi
+    if ! [[ "$commit" =~ ^[a-f0-9]{40}$ ]]; then
+        local kind_ref="refs/heads/$ref"
+        [ "$kind" = Release ] && kind_ref="refs/tags/$ref"
+        response=$(curl -fsSL --max-time 12 --get --data-urlencode "sha=$kind_ref" --data 'per_page=1' "https://api.github.com/repos/$GIT_REPO/commits")
+        commit=$(sed -nE 's/^[[:space:]]*"sha": *"([a-f0-9]{40})",?$/\1/p' <<< "$response" | head -n 1)
+    fi
+    if ! [[ "$commit" =~ ^[a-f0-9]{40}$ ]]; then
+        printf 'Could not resolve %s %s to a Git commit.\n' "$kind" "$ref" >&2
+        return 1
+    fi
+    SRC_BUILD="$kind"$'\t'"$ref"$'\t'"$commit"
+    SRC_ZIP_URL="https://github.com/$GIT_REPO/archive/$commit.zip"
+    SRC_LABEL="$kind $ref (${commit:0:12})"
+}
+
 # Get latest version (newest git tag) from GitHub, cached for 1 hour
 get_latest_version() {
     if [ -f "$LATEST_CACHE" ] && [ $(( $(date +%s) - $(stat -c %Y "$LATEST_CACHE" 2>/dev/null || echo 0) )) -lt 3600 ]; then
@@ -1053,10 +1092,8 @@ get_latest_version() {
         else
             v=$(echo "$tags" | grep -oE '"name"[[:space:]]*:[[:space:]]*"[^"]+"' | sed -E 's/.*"([^"]+)".*/\1/' | sort -V | tail -1)
         fi
-    fi
-    if [ -n "$v" ]; then
-        echo "$v" > "$LATEST_CACHE"
-        echo "$v"
+        printf '%s\n' "$v" > "$LATEST_CACHE"
+        printf '%s\n' "$v"
     fi
 }
 
@@ -1077,9 +1114,7 @@ list_tags_desc() {
 # Honors flags ARG_CHANNEL (beta|release|auto) and ARG_VERSION (tag) for non-interactive use.
 # Returns: 0 = chosen, 1 = error, 2 = back to menu
 choose_source() {
-    SRC_ZIP_URL=""; SRC_LABEL=""
-    local beta="https://github.com/${GIT_REPO}/archive/refs/heads/${INSTALL_BRANCH}.zip"
-    local tagbase="https://github.com/${GIT_REPO}/archive/refs/tags"
+    SRC_ZIP_URL=""; SRC_LABEL=""; SRC_BUILD=""
 
     # ── Non-interactive (flags) ──────────────────────────────
     if [ -n "$ARG_VERSION" ]; then
@@ -1090,23 +1125,23 @@ choose_source() {
             echo -e " ${C_DIM}Available:${CR} $(echo "$_avail" | tr '\n' ' ')"
             return 1
         fi
-        SRC_ZIP_URL="${tagbase}/${ARG_VERSION}.zip"; SRC_LABEL="Release ${ARG_VERSION}"; return 0
+        select_build Release "$ARG_VERSION"; return $?
     fi
     if [ -n "$ARG_CHANNEL" ]; then
         case "$ARG_CHANNEL" in
-            beta|main)      SRC_ZIP_URL="$beta"; SRC_LABEL="Feature branch (${INSTALL_BRANCH})"; return 0 ;;
+            beta|main) select_build Branch "$INSTALL_BRANCH"; return $? ;;
             release|auto|latest|stable)
                 local l; l=$(get_latest_version)
-                if [ -n "$l" ]; then SRC_ZIP_URL="${tagbase}/${l}.zip"; SRC_LABEL="Release ${l}";
-                else SRC_ZIP_URL="$beta"; SRC_LABEL="Feature branch (${INSTALL_BRANCH})"; fi
-                return 0 ;;
+                if [ -n "$l" ]; then select_build Release "$l"; return $?; fi
+                printf 'No release is available. Use --channel beta to select %s.\n' "$INSTALL_BRANCH" >&2
+                return 1 ;;
             *) echo -e " ${C_BAD}Unknown channel: ${ARG_CHANNEL}${CR}"; return 1 ;;
         esac
     fi
 
     # ── Interactive ──────────────────────────────────────────
     _sec "Select version"
-    _mi "1" "Automatic  ${C_DIM}(latest stable release)${CR}"
+    _mi "1" "Automatic  ${C_DIM}(latest tagged version)${CR}"
     _mi "2" "Choose a specific release version"
     _mi "3" "Feature    ${C_DIM}(${INSTALL_BRANCH} - may be unstable)${CR}"
     _mi "0" "Back to menu"
@@ -1117,12 +1152,9 @@ choose_source() {
         0) return 2 ;;
         1)
             local l; l=$(get_latest_version)
-            if [ -n "$l" ]; then SRC_ZIP_URL="${tagbase}/${l}.zip"; SRC_LABEL="Release ${l}";
-            else
-                echo -e " ${C_WARN}Could not detect latest release; falling back to Beta.${CR}"
-                SRC_ZIP_URL="$beta"; SRC_LABEL="Feature branch (${INSTALL_BRANCH})"
-            fi
-            return 0 ;;
+            if [ -n "$l" ]; then select_build Release "$l"; return $?; fi
+            printf 'No release is available. Select [3] to use %s.\n' "$INSTALL_BRANCH"
+            return 1 ;;
         2)
             echo ""
             echo -e " ${C_DIM}Fetching available versions...${CR}"
@@ -1146,9 +1178,8 @@ choose_source() {
                 echo -e " ${C_BAD}Invalid selection.${CR}"; return 1
             fi
             local c="${TAGS[$((V-1))]}"
-            SRC_ZIP_URL="${tagbase}/${c}.zip"; SRC_LABEL="Release ${c}"
-            return 0 ;;
-        3) SRC_ZIP_URL="$beta"; SRC_LABEL="Feature branch (${INSTALL_BRANCH})"; return 0 ;;
+            select_build Release "$c"; return $? ;;
+        3) select_build Branch "$INSTALL_BRANCH"; return $? ;;
         *) echo -e " ${C_BAD}Invalid selection.${CR}"; return 1 ;;
     esac
 }
@@ -1316,6 +1347,7 @@ function show_logo() {
         printf " ${C_DIM}%-12s${CR} %b  ${C_DIM}MySQL${CR} %b\n" "Apache" "${svc_a%% *}" "${svc_m%% *}"
         printf " ${C_DIM}RAM %s%%  Disk %s%%  Load %s${CR}\n" "$mem_p" "$disk_p" "${load%% *}"
     fi
+    [ "$installed" = 1 ] && _kv "Build" "$(installed_build_label)"
     _rule
 }
 
@@ -1595,20 +1627,21 @@ function show_menu() {
         _cols 22 " ${C_KEY}[1]${CR} Install" 26 "${C_KEY}[4]${CR} Update PHP${m4}" 32 "${C_KEY}[7]${CR} Migrate Free → Pro ${C_DIM}(Beta)${CR}"
         _cols 22 " ${C_KEY}[2]${CR} Update${m2}" 26 "${C_KEY}[5]${CR} Renew SSL${m5}" 32 "${C_KEY}[8]${CR} Help & parameters"
         _cols 22 " ${C_KEY}[3]${CR} Remove" 26 "${C_KEY}[6]${CR} Backup database" 32 "${C_KEY}[9]${CR} Import database ${C_DIM}(Beta)${CR}"
-        _cols 22 "" 26 "" 32 "${C_KEY}[0]${CR} Exit"
+        _cols 22 " ${C_KEY}[10]${CR} Rollback" 26 "${C_KEY}[11]${CR} Update system" 32 "${C_KEY}[0]${CR} Exit"
     else
         _cols 20 " ${C_KEY}[1]${CR} Install" 20 "${C_KEY}[6]${CR} Backup"
         _cols 20 " ${C_KEY}[2]${CR} Update${m2}" 20 "${C_KEY}[7]${CR} Migrate"
         _cols 20 " ${C_KEY}[3]${CR} Remove" 20 "${C_KEY}[8]${CR} Help"
         _cols 20 " ${C_KEY}[4]${CR} PHP${m4}" 20 "${C_KEY}[9]${CR} Import"
         _cols 20 " ${C_KEY}[5]${CR} SSL${m5}" 20 "${C_KEY}[0]${CR} Exit"
+        _cols 20 " ${C_KEY}[10]${CR} Rollback" 20 "${C_KEY}[11]${CR} Update system"
     fi
     _rule
-    printf " ${C_PROMPT}❯${CR} Select ${C_DIM}[0-9]${CR}: "
+    printf " ${C_PROMPT}❯${CR} Select ${C_DIM}[0-11]${CR}: "
     read -r option || exit 0
     case $option in
         1) install_bot ;;
-        2) update_bot ;;
+        2) update_bot; read -r -p "Press Enter to return to the menu... " _ ;;
         3) remove_bot ;;
         4) update_php ;;
         5) renew_ssl ;;
@@ -1616,6 +1649,8 @@ function show_menu() {
         7) migrate_to_pro ;;
         8) show_help_screen ;;
         9) import_bot ;;
+        10) rollback_bot; read -r -p "Press Enter to return to the menu... " _ ;;
+        11) update_system_packages; read -r -p "Press Enter to return to the menu... " _ ;;
         0) echo -e "\n${C_OK}Exiting...${CR}"; exit 0 ;;
         *) echo -e "\n${C_BAD}Invalid option. Please try again.${CR}"; sleep 1; continue ;;
     esac
@@ -1640,6 +1675,8 @@ function show_help_screen() {
     _sec "Commands"
     _kv "install" "${C_DIM}Install Mirza${CR}"
     _kv "update" "${C_DIM}Update Mirza (choose channel / version)${CR}"
+    _kv "rollback" "${C_DIM}Restore the previous app files${CR}"
+    _kv "update-system" "${C_DIM}Update Ubuntu or Debian packages${CR}"
     _kv "remove" "${C_DIM}Remove Mirza and its services${CR}"
     _kv "migrate" "${C_DIM}Migrate Free -> Pro${CR}"
     _kv "renew" "${C_DIM}Renew the bot domain SSL certificate${CR}"
@@ -1891,67 +1928,159 @@ move_extracted_files() {
     find "$src" -mindepth 1 -maxdepth 1 -exec mv -f -t "$dest/" {} +
 }
 
-# vpnbot instance dirs (not Default/update). update_bot wipes BOT_DIR.
-VPNBOT_BACKUP="/tmp/mirza_vpnbot_backup"
-
-vpnbot_instance_count() {
-    local dir="$1" n=0 d
-    [ -d "$dir" ] || { echo 0; return 0; }
-    for d in "$dir"/*; do
-        [ -d "$d" ] || continue
-        case "$(basename "$d")" in Default|update) continue ;; esac
-        n=$((n + 1))
-    done
-    echo "$n"
+mirza_release_store() {
+    local store="$1"
+    if [ -L "$store" ]; then return 1; fi
+    if [ ! -d "$store" ]; then mkdir -m 0700 -- "$store" || return 1; fi
+    [ "$(stat -c '%u:%a' -- "$store")" = '0:700' ]
 }
-export -f vpnbot_instance_count
 
-backup_vpnbots() {
-    local bot_dir="$1"
-    local src="$bot_dir/vpnbot"
-    local d name count=0
-    mkdir -p "$VPNBOT_BACKUP" || return 1
-    [ -d "$src" ] || { echo "Backed up 0 vpnbot(s)"; return 0; }
-    for d in "$src"/*; do
-        [ -d "$d" ] || continue
-        name=$(basename "$d")
-        case "$name" in Default|update) continue ;; esac
-        rm -rf "$VPNBOT_BACKUP/$name"
-        cp -a "$d" "$VPNBOT_BACKUP/$name" || return 1
-        count=$((count + 1))
-    done
-    echo "Backed up $count vpnbot(s)"
-    return 0
-}
-export -f backup_vpnbots
-export VPNBOT_BACKUP
+copy_release_state() {
+    local current="$1" candidate="$2" entry name instance template="$2/vpnbot/update"
+    local entries=(config.php lang/override custom.jpg storage/cache storage/cron_status.json
+        storage/lottery_date cronbot/info cronbot/users.json cronbot/username.json cronbot/gift)
 
-restore_vpnbots() {
-    local bot_dir="$1"
-    local dest="$bot_dir/vpnbot"
-    local update_dir="$bot_dir/vpnbot/update"
-    local d name count=0
-    [ -d "$VPNBOT_BACKUP" ] || { echo "No vpnbot backup to restore"; return 0; }
-    mkdir -p "$dest" || return 1
-    shopt -s nullglob
-    for d in "$VPNBOT_BACKUP"/*; do
-        [ -d "$d" ] || continue
-        name=$(basename "$d")
-        case "$name" in Default|update) continue ;; esac
-        rm -rf "$dest/$name"
-        cp -a "$d" "$dest/$name" || { shopt -u nullglob; return 1; }
-        if [ -d "$update_dir" ]; then
-            find "$update_dir" -mindepth 1 -maxdepth 1 \
-                ! -name config.php ! -name product.json ! -name product_name.json ! -name data \
-                -exec cp -a {} "$dest/$name/" \;
+    for entry in lang storage cronbot vpnbot; do
+        if [ -L "$candidate/$entry" ] || [ -L "$current/$entry" ]; then
+            printf 'Cannot copy runtime state through a symbolic link: %s\n' "$entry" >&2
+            return 1
         fi
-        count=$((count + 1))
     done
-    shopt -u nullglob
-    echo "Restored $count vpnbot(s)"
-    return 0
+    for entry in "${entries[@]}"; do
+        rm -rf -- "$candidate/$entry" || return 1
+        if [ -e "$current/$entry" ]; then
+            mkdir -p -- "$candidate/$(dirname "$entry")" || return 1
+            cp -a -- "$current/$entry" "$candidate/$entry" || return 1
+        fi
+    done
+    if [ -f "$candidate/custom.jpg" ]; then
+        cp -a --remove-destination -- "$candidate/custom.jpg" "$candidate/images.jpg" || return 1
+    fi
+    if [ ! -f "$candidate/config.php" ] || [ -L "$candidate/config.php" ]; then
+        printf 'The bot configuration is missing or is a symbolic link.\n' >&2
+        return 1
+    fi
+    if grep -q 'PDO::MYSQL_ATTR_INIT_COMMAND' "$candidate/config.php"; then
+        local converted
+        converted=$(mktemp "$candidate/.config.XXXXXXXX") || return 1
+        if sed -E '/^[[:space:]]*PDO::MYSQL_ATTR_INIT_COMMAND => "[^"]*",[[:space:]]*$/d; s/ PDO::MYSQL_ATTR_INIT_COMMAND => "[^"]*",//; s/(\$pdo = new PDO\(\$dsn, \$usernamedb, \$passworddb, \$options\);)/\1 $pdo->exec("SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci");/' \
+            "$candidate/config.php" > "$converted" && php -l "$converted" >/dev/null 2>&1; then
+            mv -T -- "$converted" "$candidate/config.php" || return 1
+        else
+            rm -f -- "$converted"
+        fi
+    fi
+
+    for instance in "$candidate"/vpnbot/*/; do
+        [ -d "$instance" ] || continue
+        name=$(basename "$instance")
+        case "$name" in Default|update) continue ;; esac
+        rm -rf -- "$candidate/vpnbot/$name" || return 1
+    done
+    for instance in "$current"/vpnbot/*/; do
+        [ -d "$instance" ] || continue
+        if [ -L "${instance%/}" ]; then return 1; fi
+        name=$(basename "$instance")
+        case "$name" in Default|update) continue ;; esac
+        mkdir -p -- "$candidate/vpnbot" || return 1
+        cp -a -- "$current/vpnbot/$name" "$candidate/vpnbot/$name" || return 1
+        if [ -d "$template" ]; then
+            find "$template" -mindepth 1 -maxdepth 1 \
+                ! -name config.php ! -name product.json ! -name product_name.json ! -name data \
+                -exec cp -a --remove-destination -t "$candidate/vpnbot/$name/" -- {} + || return 1
+        fi
+    done
 }
-export -f restore_vpnbots
+
+run_live_bot_setup() {
+    local directory="$1"
+    (cd "$directory" && runuser -u www-data -- php table.php --agent-webhooks)
+}
+export -f run_live_bot_setup
+
+deploy_mirza_release() (
+    local bot_dir="$1" store="$2" stage="$3" work="$4" setup_started=0
+    local original="$work/original" previous="$store/previous" retired="$work/retired"
+
+    finish_deployment() {
+        local status=$?
+        if [ -d "$original" ]; then
+            if { [ -e "$bot_dir" ] && ! mv -T -- "$bot_dir" "$work/failed"; } ||
+                ! mv -T -- "$original" "$bot_dir"; then
+                printf 'Could not restore the previous app automatically. Files are in %s.\n' "$work" >&2
+                return 1
+            fi
+            if [ -d "$retired" ]; then mv -T -- "$retired" "$previous" || return 1; fi
+            if [ "$setup_started" = 1 ]; then
+                run_live_bot_setup "$bot_dir" >/dev/null 2>&1 ||
+                    printf 'The previous app is back. Check its Telegram webhook registration.\n' >&2
+            fi
+            printf 'Restored the previous app after the deployment failed.\n' >&2
+        fi
+        return "$status"
+    }
+    trap finish_deployment EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    if [ -L "$stage/.mirza-build" ]; then return 1; fi
+    copy_release_state "$bot_dir" "$stage" || return 1
+    chown -R -h www-data:www-data "$stage" || return 1
+    chmod 755 "$stage" && chmod 640 "$stage/config.php" || return 1
+    if [ -f "$stage/.mirza-build" ]; then
+        chown root:root "$stage/.mirza-build" && chmod 644 "$stage/.mirza-build" || return 1
+    fi
+    if [ "$(stat -c %d "$bot_dir")" != "$(stat -c %d "$stage")" ]; then
+        printf 'The bot and the rollback directory must be on the same filesystem.\n' >&2
+        return 1
+    fi
+    mv -T -- "$bot_dir" "$original" || return 1
+    mv -T -- "$stage" "$bot_dir" || return 1
+    setup_started=1
+    local setup_cmd
+    printf -v setup_cmd 'run_live_bot_setup %q' "$bot_dir"
+    run_step "Checking the database and registering Telegram webhooks" "$setup_cmd" || {
+        show_step_error
+        return 1
+    }
+    if [ -e "$previous" ]; then mv -T -- "$previous" "$retired" || return 1; fi
+    mv -T -- "$original" "$previous" || return 1
+)
+
+open_mirza_deployment() {
+    local store="$1"
+    if ! mirza_release_store "$store"; then
+        printf 'Could not open the private rollback directory.\n' >&2
+        return 1
+    fi
+    exec 9>"$store/lock" || return 1
+    flock -n 9 || {
+        printf 'Another Mirza update or rollback is running.\n' >&2
+        return 1
+    }
+}
+
+rollback_bot() (
+    local directory="$BOT_DIR_DEFAULT" store="${BOT_DIR_DEFAULT%/*}/.mirza-releases" work reply
+    open_mirza_deployment "$store" || return 1
+    if [ ! -d "$directory" ] || [ ! -d "$store/previous" ]; then
+        printf 'No previous app version is available. Mirza saves one after a successful update.\n'
+        return 1
+    fi
+
+    _kv "Current" "$(installed_build_label "$directory")"
+    _kv "Restore" "$(installed_build_label "$store/previous")"
+    printf 'Restore these app files using the current database? [y/N] '
+    read -r reply || return 1
+    [[ "$reply" =~ ^[Yy]$ ]] || return 0
+
+    work=$(mktemp -d "$store/deploy.XXXXXXXX") || return 1
+    trap 'if [ ! -d "$work/original" ] && [ ! -d "$work/retired" ]; then rm -rf -- "$work"; fi' EXIT
+    mkdir -- "$work/candidate" && cp -a -- "$store/previous/." "$work/candidate/" || return 1
+    deploy_mirza_release "$directory" "$store" "$work/candidate" "$work" || return 1
+    rm -rf -- "$work/retired"
+    printf 'Restored %s\n' "$(installed_build_label "$directory")"
+)
 
 mirza_apache_access_log() {
     local logfile="\${APACHE_LOG_DIR}/$1-access.log"
@@ -2145,6 +2274,7 @@ function install_bot() {
         if [ "$_rc" -ne 0 ]; then sleep 2; show_menu; return 1; fi
         state_set SRC_ZIP_URL "$SRC_ZIP_URL"
         state_set SRC_LABEL "$SRC_LABEL"
+        state_set SRC_BUILD "$SRC_BUILD"
         echo ""
         echo -e " ${C_DIM}Install target:${CR} ${C_KEY}${SRC_LABEL}${CR}"
         sleep 1
@@ -2308,6 +2438,11 @@ function install_bot() {
         wait
         run_step "Installing PHP dependencies (composer)" "install_php_deps '$BOT_DIR'" \
             || { show_step_error; install_pause "Installing PHP dependencies"; }
+        local build
+        build=$(state_get SRC_BUILD)
+        if [ -n "$build" ]; then
+            printf '%s\n' "$build" > "$BOT_DIR/.mirza-build" || install_pause "Recording installed build"
+        fi
         mark_phase FILES
     else
         echo -e " ${C_OK}●${CR} ${C_DIM}Bot files already downloaded - skipping.${CR}"
@@ -2673,151 +2808,13 @@ EOF
     ln -sf /root/install.sh /usr/local/bin/mirza
     self_update_script
 }
-function update_bot() {
-    clear
-    banner
-    BOT_DIR="/var/www/html/mirzaprobotconfig"
-    if [ ! -d "$BOT_DIR" ]; then
-        _sec "Update"
-        printf " ${C_BAD}●${CR} ${C_BAD}Mirza is not installed. Install it first.${CR}\n"
-        sleep 2
-        show_menu
-        return 1
-    fi
-
-    # ── Show current version + choose source (has Back option) ──
-    local current
-    current=$(get_installed_version); [ -z "$current" ] && current="unknown"
-    _sec "Update"
-    printf " ${C_DIM}Currently installed:${CR} ${C_OK}%s${CR}\n" "$current"
-    if ! ensure_connectivity; then
-        printf " ${C_BAD}●${CR} ${C_BAD}No internet connection (even after DNS reset). Try again later.${CR}\n"
-        sleep 2; show_menu; return 1
-    fi
-    choose_source
-    local _rc=$?
-    if [ "$_rc" -eq 2 ]; then show_menu; return 0; fi
-    if [ "$_rc" -ne 0 ]; then sleep 2; show_menu; return 1; fi
-    local ZIP_URL="$SRC_ZIP_URL" TARGET_LABEL="$SRC_LABEL"
-
-    echo ""
-    echo -e " ${C_DIM}Update target:${CR} ${C_KEY}${TARGET_LABEL}${CR}"
-    _sec "Updating Mirza"
-    run_step "Updating system packages" "apt update --allow-releaseinfo-change && apt upgrade -y" \
-        || { show_step_error; echo -e "\e[91mError updating the server. Exiting...\033[0m"; exit 1; }
-    run_step "Ensuring cron is installed and running" "ensure_cron" \
-        || { show_step_error; echo -e "\e[91mError: Failed to install or start cron.\033[0m"; exit 1; }
-    echo -e "\e[92mServer packages updated successfully...\033[0m\n"
-    if ! upgrade_php_if_needed; then
-        echo -e "\e[91mError: this version of Mirza requires PHP ${PHP_MIN_VERSION}+. The update was aborted and your bot files were left untouched.\033[0m"
-        sleep 2; show_menu; return 1
-    fi
-    TEMP_DIR="/tmp/mirzaprobot_update"
-    rm -rf "$TEMP_DIR"; mkdir -p "$TEMP_DIR"
-    run_step "Downloading ${TARGET_LABEL}" "wget -q -O '$TEMP_DIR/bot.zip' '$ZIP_URL'" \
-        || { show_step_error; echo -e "\e[91mError: Failed to download update package.\033[0m"; exit 1; }
-    run_step "Extracting update package" "unzip -o -q '$TEMP_DIR/bot.zip' -d '$TEMP_DIR'" \
-        || { show_step_error; echo -e "\e[91mError: Failed to extract update package.\033[0m"; exit 1; }
-    EXTRACTED_DIR=$(find "$TEMP_DIR" -mindepth 1 -maxdepth 1 -type d | head -1)
-    if [ -z "$EXTRACTED_DIR" ] || [ ! -d "$EXTRACTED_DIR" ]; then
-        echo -e "\e[91mError: Extracted update folder not found. Aborting before touching the current install.\033[0m"
-        rm -rf "$TEMP_DIR"; sleep 2; show_menu; return 1
-    fi
-    # Build vendor/ inside the extracted copy first. The live install is still
-    # untouched at this point, so a composer or network failure aborts the update
-    # instead of leaving the bot without its dependencies.
-    run_step "Installing PHP dependencies (composer)" "install_php_deps '$EXTRACTED_DIR'" \
-        || { show_step_error
-             echo -e "\e[91mError: Failed to install PHP dependencies. The update was aborted and your current installation was left untouched.\033[0m"
-             rm -rf "$TEMP_DIR"; sleep 2; show_menu; return 1; }
-    CONFIG_PATH="$BOT_DIR/config.php"
-    TEMP_CONFIG="/root/mirzapro_config_backup.php"
-    if [ -f "$CONFIG_PATH" ]; then
-        cp "$CONFIG_PATH" "$TEMP_CONFIG" || {
-            echo -e "\e[91mConfig file backup failed!\033[0m"
-            exit 1
-        }
-    else
-        echo -e "\e[93mWarning: config.php not found. Proceeding without backup.\033[0m"
-    fi
-    LANG_OVERRIDE_BACKUP="/root/mirzapro_lang_override_backup"
-    rm -rf "$LANG_OVERRIDE_BACKUP"
-    [ -d "$BOT_DIR/lang/override" ] && cp -a "$BOT_DIR/lang/override" "$LANG_OVERRIDE_BACKUP"
-    QR_BACKGROUND_BACKUP="/root/mirzapro_custom_qr.jpg"
-    rm -f "$QR_BACKGROUND_BACKUP"
-    [ -f "$BOT_DIR/custom.jpg" ] && cp "$BOT_DIR/custom.jpg" "$QR_BACKGROUND_BACKUP"
-    run_step "Backing up vpnbots" "backup_vpnbots '$BOT_DIR'" \
-        || { show_step_error
-             echo -e "\e[91mError: Failed to backup vpnbots.\033[0m"
-             rm -rf "$TEMP_DIR"; sleep 2; show_menu; return 1; }
-    _vpnbot_live=$(vpnbot_instance_count "$BOT_DIR/vpnbot")
-    _vpnbot_bak=$(vpnbot_instance_count "$VPNBOT_BACKUP")
-    if [ "$_vpnbot_live" -gt 0 ] && [ "$_vpnbot_bak" -lt "$_vpnbot_live" ]; then
-        echo -e "\e[91mError: vpnbot backup incomplete ($_vpnbot_bak/$_vpnbot_live). Update aborted.\033[0m"
-        rm -rf "$TEMP_DIR"; sleep 2; show_menu; return 1
-    fi
-    sudo rm -rf "$BOT_DIR" || {
-        echo -e "\e[91mFailed to remove old bot files!\033[0m"
-        echo -e "\e[93mvpnbot backup: ${VPNBOT_BACKUP}\033[0m"
-        exit 1
-    }
-    sudo mkdir -p "$BOT_DIR"
-    purge_installer_dir "$EXTRACTED_DIR"
-    purge_installer_dir "$BOT_DIR"
-    move_extracted_files "$EXTRACTED_DIR" "$BOT_DIR" || {
-        echo -e "\e[91mFile transfer failed!\033[0m"
-        echo -e "\e[93mvpnbot backup: ${VPNBOT_BACKUP}\033[0m"
-        exit 1
-    }
-    purge_installer_dir "$BOT_DIR"
-    if [ -f "$TEMP_CONFIG" ]; then
-        sudo mv "$TEMP_CONFIG" "$CONFIG_PATH" || {
-            echo -e "\e[91mConfig file restore failed!\033[0m"
-            echo -e "\e[93mvpnbot backup: ${VPNBOT_BACKUP}\033[0m"
-            exit 1
-        }
-    fi
-    if [ -f "$CONFIG_PATH" ] && grep -q 'PDO::MYSQL_ATTR_INIT_COMMAND' "$CONFIG_PATH"; then
-        sed -E '/^[[:space:]]*PDO::MYSQL_ATTR_INIT_COMMAND => "[^"]*",[[:space:]]*$/d; s/ PDO::MYSQL_ATTR_INIT_COMMAND => "[^"]*",//; s/(\$pdo = new PDO\(\$dsn, \$usernamedb, \$passworddb, \$options\);)/\1 $pdo->exec("SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci");/' \
-            "$CONFIG_PATH" > "$CONFIG_PATH.new" && php -l "$CONFIG_PATH.new" >/dev/null 2>&1 \
-            && sudo mv "$CONFIG_PATH.new" "$CONFIG_PATH" || sudo rm -f "$CONFIG_PATH.new"
-    fi
-    if [ -d "$LANG_OVERRIDE_BACKUP" ]; then
-        sudo rm -rf "$BOT_DIR/lang/override"
-        sudo mv "$LANG_OVERRIDE_BACKUP" "$BOT_DIR/lang/override"
-    fi
-    if [ -f "$QR_BACKGROUND_BACKUP" ]; then
-        sudo cp "$QR_BACKGROUND_BACKUP" "$BOT_DIR/images.jpg"
-        sudo mv "$QR_BACKGROUND_BACKUP" "$BOT_DIR/custom.jpg"
-    fi
-    run_step "Restoring vpnbots" "restore_vpnbots '$BOT_DIR'" \
-        || { show_step_error
-             echo -e "\e[91mError: Failed to restore vpnbots. Backup: ${VPNBOT_BACKUP}\033[0m"; }
-    _vpnbot_restored=$(vpnbot_instance_count "$BOT_DIR/vpnbot")
-    if [ "$_vpnbot_bak" -gt 0 ] && [ "$_vpnbot_restored" -lt "$_vpnbot_bak" ]; then
-        echo -e "\e[91mError: vpnbot restore incomplete ($_vpnbot_restored/$_vpnbot_bak). Backup kept at ${VPNBOT_BACKUP}\033[0m"
-    else
-        rm -rf "$VPNBOT_BACKUP"
-    fi
-    if [ -f "$BOT_DIR/install.sh" ]; then
-        sed -i 's/\r$//' "$BOT_DIR/install.sh"
-        if bash -n "$BOT_DIR/install.sh" 2>/dev/null; then
-            sudo cp "$BOT_DIR/install.sh" /root/install.sh
-            sudo sed -i 's/\r$//' /root/install.sh
-            echo -e "\n\e[92mCopied latest install.sh to /root/install.sh.\033[0m"
-        else
-            echo -e "\n\e[91mWarning: downloaded install.sh failed syntax check; keeping the existing /root/install.sh.\033[0m"
-        fi
-    else
-        echo -e "\n\e[91mWarning: install.sh not found in update files.\033[0m"
-    fi
-    sudo chown -R www-data:www-data "$BOT_DIR"
-    sudo chmod -R 755 "$BOT_DIR"
+refresh_mirza_vhost() {
+    local BOT_DIR="$1" CONFIG_PATH="$1/config.php" DOMAIN_NAME VHOST_FILE VHOST_SSL_FILE
     DOMAIN_NAME=""
-    if [ -f "$CONFIG_PATH" ]; then
+    if [ -f "$CONFIG_PATH" ] && [ ! -L "$CONFIG_PATH" ]; then
         DOMAIN_NAME=$(grep "^\$domainhosts" "$CONFIG_PATH" | cut -d"'" -f2 | cut -d'/' -f1)
     fi
-    if [ -n "$DOMAIN_NAME" ]; then
+    if validate_domain "$DOMAIN_NAME"; then
         echo -e "\e[33mUpdating Apache VirtualHost configuration for domain: $DOMAIN_NAME\033[0m"
         VHOST_FILE="/etc/apache2/sites-available/${DOMAIN_NAME}.conf"
         sudo tee "$VHOST_FILE" > /dev/null <<EOF
@@ -2878,20 +2875,70 @@ EOF
             sudo apache2ctl configtest
         fi
     fi
-    if [ -f "$CONFIG_PATH" ]; then
-        run_step "Updating database tables and Telegram webhooks" "cd '$BOT_DIR' && php table.php --agent-webhooks" \
-            || echo -e "\e[91mDatabase or webhook setup failed. Check the update log.\033[0m"
-    fi
-    rm -rf "$TEMP_DIR"
-    echo -e "\n\e[92mMirza Bot updated to latest version successfully!\033[0m"
-    if [ -f "/root/install.sh" ]; then
-        sudo chmod +x /root/install.sh
-        sudo ln -sf /root/install.sh /usr/local/bin/mirza
-        echo -e "\e[92mEnsured /root/install.sh is executable and 'mirza' command is linked.\033[0m"
-    else
-        echo -e "\e[91mError: /root/install.sh not found after update attempt.\033[0m"
-    fi
 }
+
+function update_bot() (
+    clear
+    banner
+    local BOT_DIR="$BOT_DIR_DEFAULT" store="${BOT_DIR_DEFAULT%/*}/.mirza-releases" work stage cmd
+    if [ ! -d "$BOT_DIR" ]; then
+        printf 'Mirza is not installed. Install it first.\n'
+        return 1
+    fi
+
+    _sec "Update"
+    _kv "Installed" "$(get_installed_version) · $(installed_build_label)"
+    if [ -d "$store/previous" ]; then _kv "Rollback" "$(installed_build_label "$store/previous")"; fi
+    choose_source
+    local result=$?
+    if [ "$result" -eq 2 ]; then return 0; fi
+    if [ "$result" -ne 0 ]; then return "$result"; fi
+    _kv "Target" "$SRC_LABEL"
+    open_mirza_deployment "$store" || return 1
+
+    _sec "Updating Mirza"
+    if ! upgrade_php_if_needed; then
+        printf 'Mirza requires PHP %s+. The app update was cancelled.\n' "$PHP_MIN_VERSION" >&2
+        return 1
+    fi
+    run_step "Checking cron" "ensure_cron" || { show_step_error; return 1; }
+    work=$(mktemp -d "$store/deploy.XXXXXXXX") || return 1
+    trap 'if [ ! -d "$work/original" ] && [ ! -d "$work/retired" ]; then rm -rf -- "$work"; fi' EXIT
+    printf -v cmd 'wget -q -O %q %q && unzip -q %q -d %q' "$work/bot.zip" "$SRC_ZIP_URL" "$work/bot.zip" "$work"
+    run_step "Downloading $SRC_LABEL" "$cmd" || { show_step_error; return 1; }
+    stage=$(find "$work" -mindepth 1 -maxdepth 1 -type d -print -quit)
+    if [ -z "$stage" ] || [ ! -f "$stage/index.php" ] || [ ! -f "$stage/table.php" ]; then
+        printf 'The download did not contain the expected app files.\n' >&2
+        return 1
+    fi
+    purge_installer_dir "$stage"
+    printf -v cmd 'install_php_deps %q' "$stage"
+    run_step "Installing PHP dependencies" "$cmd" || { show_step_error; return 1; }
+    printf '%s\n' "$SRC_BUILD" > "$stage/.mirza-build" || return 1
+
+    # Keep the root installer copy separate before the web account owns app files.
+    if [ -f "$stage/install.sh" ]; then
+        sed 's/\r$//' "$stage/install.sh" > "$work/installer" || return 1
+        bash -n "$work/installer" || return 1
+    fi
+    deploy_mirza_release "$BOT_DIR" "$store" "$stage" "$work" || return 1
+    rm -rf -- "$work/retired"
+    if [ -f "$work/installer" ] && install -m 0755 "$work/installer" /root/install.sh; then
+        _link_mirza /root/install.sh /usr/local/bin/mirza
+    fi
+
+    refresh_mirza_vhost "$BOT_DIR"
+    printf 'Installed %s\n' "$(installed_build_label)"
+    printf 'Previous app saved. Run mirza rollback to restore it.\n'
+)
+
+update_system_packages() {
+    run_step "Updating system packages" "apt-get update --allow-releaseinfo-change && apt-get upgrade -y" || {
+        show_step_error
+        return 1
+    }
+}
+
 function remove_bot() {
     echo -e "\e[33mStarting Mirza Bot removal process...\033[0m"
     set_db_vars
@@ -2998,6 +3045,8 @@ function migrate_to_pro() {
         echo -e " ${C_BAD}●${CR} ${C_BAD}No internet connection (even after DNS reset). Aborting.${CR}"
         sleep 2; show_menu; return 1
     fi
+    select_build Branch "$INSTALL_BRANCH" || return 1
+    _kv "Target" "$SRC_LABEL"
     OLD_BOT_DIR="/var/www/html/mirzabotconfig"
     if [ ! -d "$OLD_BOT_DIR" ]; then
         echo -e "\033[31m[ERROR] Free version source code not found in $OLD_BOT_DIR.\033[0m"
@@ -3119,7 +3168,7 @@ function migrate_to_pro() {
     NEW_BOT_DIR="/var/www/html/mirzaprobotconfig"
     rm -rf "$OLD_BOT_DIR"
     mkdir -p "$NEW_BOT_DIR"
-    ZIP_URL="https://github.com/${INSTALL_REPO}/archive/refs/heads/${INSTALL_BRANCH}.zip"
+    ZIP_URL="$SRC_ZIP_URL"
     TEMP_DIR="/tmp/mirzabot_mig"
     mkdir -p "$TEMP_DIR"
     run_step "Downloading Mirza source" "wget -q -O '$TEMP_DIR/bot.zip' '$ZIP_URL'" \
@@ -3134,6 +3183,7 @@ function migrate_to_pro() {
     purge_installer_dir "$EXTRACTED_DIR"
     move_extracted_files "$EXTRACTED_DIR" "$NEW_BOT_DIR"
     purge_installer_dir "$NEW_BOT_DIR"
+    printf '%s\n' "$SRC_BUILD" > "$NEW_BOT_DIR/.mirza-build" || return 1
     rm -rf "$TEMP_DIR"
     cat <<EOF > "$NEW_BOT_DIR/config.php"
 <?php
@@ -3236,6 +3286,8 @@ print_usage() {
   Commands:
     install            Install Mirza
     update             Update Mirza
+    rollback           Restore the previous Mirza app files
+    update-system      Upgrade Ubuntu or Debian packages
     remove             Remove Mirza
     migrate            Migrate Free -> Pro
     renew              Renew the bot domain SSL certificate
@@ -3267,7 +3319,7 @@ process_arguments() {
     local cmd="menu"
     # First non-flag token is the command
     case "$1" in
-        install|update|remove|migrate|renew|backup|import|update-php|menu) cmd="$1"; shift ;;
+        install|update|rollback|update-system|remove|migrate|renew|backup|import|update-php|menu) cmd="$1"; shift ;;
         -h|--help) print_usage; exit 0 ;;
         "") cmd="menu" ;;
         --*) cmd="menu" ;;            # only flags given -> menu, but still parse flags
@@ -3292,6 +3344,8 @@ process_arguments() {
     case "$cmd" in
         install) install_bot ;;
         update)  update_bot ;;
+        rollback) rollback_bot ;;
+        update-system) update_system_packages ;;
         remove)  remove_bot ;;
         migrate) migrate_to_pro ;;
         renew)   renew_ssl ;;

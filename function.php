@@ -707,6 +707,36 @@ function serviceStatusChip($status, $panelStatus = null)
 const CUSTOMER_VISIBLE_SERVICE_STATUSES = ['active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold'];
 const NODEX_TRIAL_RETENTION_HOURS = 72;
 
+function customerServiceFilterCondition(string $filter): string
+{
+    $visible = "Status IN ('" . implode("','", CUSTOMER_VISIBLE_SERVICE_STATUSES) . "')";
+    return match ($filter) {
+        'active' => "$visible AND (panel_status = 'active' OR (panel_status IS NULL AND Status IN ('active','sendedwarn')))",
+        'renewal' => "$visible AND (panel_status IN ('expired','limited') OR (panel_status IS NULL AND Status IN ('end_of_time','end_of_volume')))",
+        'archived' => "Status = 'archivedbyuser'",
+        default => $visible,
+    };
+}
+
+function restoreCustomerArchivedService(PDO $pdo, array $invoice, string $owner): bool
+{
+    $panelStatus = invoicePanelStatus($invoice);
+    $status = match ($panelStatus) {
+        'expired' => 'end_of_time',
+        'limited' => 'end_of_volume',
+        'on_hold' => 'send_on_hold',
+        default => 'active',
+    };
+    $restore = $pdo->prepare("UPDATE invoice SET Status = ?, panel_status = ?
+        WHERE id_invoice = ? AND id_user = ? AND Status = 'archivedbyuser'");
+    $restore->execute([$status, $panelStatus, $invoice['id_invoice'], $owner]);
+    if ($restore->rowCount() !== 1) {
+        return false;
+    }
+    clearSelectCache('invoice');
+    return true;
+}
+
 function invoicePanelStatus(array $invoice): string
 {
     return $invoice['panel_status'] ?? match ($invoice['Status']) {

@@ -49,13 +49,13 @@ class ServiceMonitor
             $result = false;
             if (!$check_send['volume']) {
                 if ($this->status_cron['volume'])
-                    $result = $this->checkVolumeThreshold($data['invoice'], $data['user'], $data['userData'], $invoice['username']);
+                    $result = $this->checkVolumeThreshold($data['invoice'], $data['user'], $data['userData'], $invoice['username'], $data['panel']);
             }
             if ($result)
                 $data['invoice'] = select("invoice", "*", "id_invoice", $invoice['id_invoice']);
             if (!$check_send['time']) {
                 if ($this->status_cron['day'])
-                    $this->checkTimeExpiration($data['invoice'], $data['user'], $data['userData'], $invoice['username']);
+                    $this->checkTimeExpiration($data['invoice'], $data['user'], $data['userData'], $invoice['username'], $data['panel']);
             }
             if ($this->status_cron['remove'])
                 $this->shouldRemoveService($data['invoice'], $data['user'], $data['userData'], $invoice['username']);
@@ -105,7 +105,7 @@ class ServiceMonitor
         ];
     }
 
-    private function checkVolumeThreshold($invoice, $user, $userData, $username)
+    private function checkVolumeThreshold($invoice, $user, $userData, $username, $panel)
     {
         $remainingVolume = $userData['data_limit'] - $userData['used_traffic'];
         $volumeWarningThreshold = $this->setting['volumewarn'] * pow(1024, 3);
@@ -120,7 +120,14 @@ class ServiceMonitor
                 sprintf($this->textBotLang['users']['notify']['serviceUsername'], $username) .
                 sprintf($this->textBotLang['users']['notify']['serviceStatus'], $userData['status']) .
                 sprintf($this->textBotLang['users']['notify']['remainingVolume'], $formattedVolume);
-            $this->send_notifactions($invoice, $user, $message, true, $invoice['bottype']);
+            $prices = json_decode((string) ($panel['priceextravolume'] ?? ''), true);
+            $price = $prices[$user['agent'] ?? 'f'] ?? null;
+            $canRenew = ($panel['status_extend'] ?? '') !== 'off_extend';
+            $canBuyData = $canRenew && config_get('shop', 'statusextra') === 'onextra'
+                && is_numeric($price) && (float) $price >= 0
+                && PanelRegistry::supportsExtraVolume($panel['type'], $this->Panel);
+            $action = $canBuyData ? 'data' : ($canRenew ? 'renew' : 'details');
+            $this->send_notifactions($invoice, $user, $message, $action, $invoice['bottype']);
             $this->sendReportNotification($reportMessage);
             $this->updateInvoiceStatus("volume", $invoice);
             return true;
@@ -150,7 +157,7 @@ class ServiceMonitor
             $this->Panel->RemoveUser($invoice['Service_location'], $username);
             $message = sprintf($this->textBotLang['users']['notify']['serviceDeleted'], $invoice['username']);
             $reportMessage = sprintf($this->textBotLang['users']['notify']['deleteInfo'], $invoice['username'], $statusText, $daysRemaining, $remainingVolume);
-            $this->send_notifactions($invoice, $user, $message, false, $invoice['bottype']);
+            $this->send_notifactions($invoice, $user, $message, null, $invoice['bottype']);
             $this->sendReportNotification($reportMessage);
         }
     }
@@ -195,7 +202,7 @@ class ServiceMonitor
             $this->Panel->RemoveUser($invoice['Service_location'], $username);
             $message = sprintf($this->textBotLang['users']['notify']['serviceDeleted2'], $username);
             $reportMessage = sprintf($this->textBotLang['users']['notify']['volumeDeleteInfo'], $username, $statusText, $daysRemaining, $remainingVolume, $userData['online_at']);
-            $this->send_notifactions($invoice, $user, $message, false, $invoice['bottype']);
+            $this->send_notifactions($invoice, $user, $message, null, $invoice['bottype']);
             $this->sendReportNotification($reportMessage);
         }
     }
@@ -216,7 +223,7 @@ class ServiceMonitor
         if (!empty($modify['status']))
             update("invoice", "uuid", json_encode($userData['uuid']), "id_invoice", $invoice['id_invoice']);
     }
-    private function checkTimeExpiration($invoice, $user, $userData, $username)
+    private function checkTimeExpiration($invoice, $user, $userData, $username, $panel)
     {
         $validStatuses = ['expired', 'on_hold', 'limited'];
         if (in_array($userData['status'], $validStatuses))
@@ -236,34 +243,34 @@ class ServiceMonitor
                 sprintf($this->textBotLang['users']['notify']['serviceUsername2'], $invoice['username']) .
                 sprintf($this->textBotLang['users']['notify']['serviceStatus2'], $userData['status']) .
                 sprintf($this->textBotLang['users']['notify']['remainingDays'], $daysRemaining);
-            $this->send_notifactions($invoice, $user, $message, true, $invoice['bottype']);
+            $action = ($panel['status_extend'] ?? '') === 'off_extend' ? 'details' : 'renew';
+            $this->send_notifactions($invoice, $user, $message, $action, $invoice['bottype']);
             $this->sendReportNotification($reportMessage);
             $this->updateInvoiceStatus("time", $invoice);
             return true;
         }
     }
 
-    private function send_notifactions($invoice, $status_cron_user, $message, $keyboard_active, $bot_token)
+    private function send_notifactions($invoice, $status_cron_user, $message, ?string $action, $bot_token)
     {
         if (is_array($status_cron_user)) {
             $status_cron_user = $status_cron_user['status_cron'] ?? 1;
         }
         if (intval($status_cron_user) == 0)
             return;
-        $keyboard = $this->createExtendServiceKeyboard($invoice['id_invoice']);
-        $keyboard = $keyboard_active ? $keyboard : null;
+        $keyboard = $action === null ? null : $this->createReminderKeyboard($invoice['id_invoice'], $action);
         sendmessage($invoice['id_user'], $message, $keyboard, 'HTML', $bot_token);
     }
 
-    public function createExtendServiceKeyboard($invoiceId)
+    private function createReminderKeyboard(string $invoiceId, string $action): string
     {
-        return json_encode([
-            'inline_keyboard' => [
-                [
-                    ['text' => $this->textBotLang['keyboard']['renewService'], 'callback_data' => 'extend_' . $invoiceId],
-                ],
-            ]
-        ]);
+        $buttons = match ($action) {
+            'data' => [['text' => $this->textBotLang['users']['extraVolume']['sellextra'], 'callback_data' => 'Extra_volume_' . $invoiceId]],
+            'renew' => [['text' => $this->textBotLang['keyboard']['renewService'], 'callback_data' => 'extend_' . $invoiceId]],
+            default => [],
+        };
+        $buttons[] = ['text' => $this->textBotLang['users']['orderTracking']['viewService'], 'callback_data' => 'product_' . $invoiceId];
+        return json_encode(['inline_keyboard' => [$buttons]], JSON_THROW_ON_ERROR);
     }
 
     private function sendReportNotification($reportMessage)

@@ -37,7 +37,8 @@ This is the [OneLegChicken fork](https://github.com/OneLegChicken/mirzabot) of M
 ### Customer experience
 
 - **My Services** has Active, Needs Renewal, and Archived filters. Opening a service and going back keeps the current filter and page. Customers can archive services that ran out of time or data and restore them to their list. The panel account and payment history are preserved.
-- **Service details** group extra time and extra data on the same row. The Mini App uses the last saved status and expiry in its service list and checks the panel live when a customer opens a service.
+- **Service details** group extra time and extra data on the same row. The Mini App offers the same filters and restore action as Telegram. It uses the saved status in the list and checks the panel live when a customer opens a service.
+- **Service reminders** open the affected service. Customers can renew from an expiry reminder or buy extra data from a low-volume reminder when the panel and shop support it.
 - **Order tracking** is available under **کیف پول → پیگیری سفارش‌ها** and from receipt confirmations. Customers can see the tracking code, amount, and progress for purchases, renewals, and wallet top-ups. Receipt review, payment approval, and delivery are shown as separate steps.
 
 ### Payments and administration
@@ -173,6 +174,8 @@ The menu items can also run directly, which is handy for scripts.
 |---------|--------------|
 | `mirza install` | Install the bot |
 | `mirza update` | Update the bot |
+| `mirza rollback` | Restore the previous app files using the current database |
+| `mirza update-system` | Update Ubuntu or Debian packages separately |
 | `mirza remove` | Remove the bot and its services |
 | `mirza update-php` | Upgrade PHP to the required version |
 | `mirza renew` | Renew the SSL certificate |
@@ -192,8 +195,12 @@ The menu items can also run directly, which is handy for scripts.
 
 ```bash
 mirza install --token 123:ABC --admin 111 --domain bot.example.com --version 0.9.1
-mirza update --channel release
+mirza update --channel beta
 ```
+
+The installer shows the source branch or tag and commit before downloading an update. Installations made with an older installer show an unknown source until the next update. Use **Feature** or `--channel beta` when the fork has no tagged release.
+
+A successful update keeps the previous app files for **Rollback**. Rollback uses the current database and carries over the live configuration and agent data. Take a database backup before updating across versions with schema changes.
 
 ---
 

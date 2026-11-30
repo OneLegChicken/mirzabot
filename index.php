@@ -557,13 +557,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         default => (int) ($serviceListMatch[2] ?? 1),
     };
     $itemsPerPage = 20;
-    $visibleStatuses = "Status IN ('" . implode("','", CUSTOMER_VISIBLE_SERVICE_STATUSES) . "')";
-    $condition = match ($filter) {
-        'active' => "$visibleStatuses AND (panel_status = 'active' OR (panel_status IS NULL AND Status IN ('active','sendedwarn')))",
-        'renewal' => "$visibleStatuses AND (panel_status IN ('expired','limited') OR (panel_status IS NULL AND Status IN ('end_of_time','end_of_volume')))",
-        'archived' => "Status = 'archivedbyuser'",
-        default => $visibleStatuses,
-    };
+    $condition = customerServiceFilterCondition($filter);
 
     $count = $pdo->prepare("SELECT COUNT(*) FROM invoice WHERE id_user = :owner AND $condition");
     $count->execute([':owner' => $from_id]);
@@ -1291,22 +1285,11 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             return;
         }
 
-        $panelStatus = invoicePanelStatus($nameloc);
-        $restoredStatus = match ($panelStatus) {
-            'expired' => 'end_of_time',
-            'limited' => 'end_of_volume',
-            'on_hold' => 'send_on_hold',
-            default => 'active',
-        };
-        $restore = $pdo->prepare("UPDATE invoice SET Status = ?, panel_status = ?
-            WHERE id_invoice = ? AND id_user = ? AND Status = 'archivedbyuser'");
-        $restore->execute([$restoredStatus, $panelStatus, $id_invoice, $from_id]);
-        if ($restore->rowCount() !== 1) {
+        if (!restoreCustomerArchivedService($pdo, $nameloc, (string) $from_id)) {
             sendmessage($from_id, $statusText['infoUnavailable'], null, 'HTML');
             return;
         }
 
-        clearSelectCache('invoice');
         $markup = json_encode(['inline_keyboard' => [
             [['text' => $textbotlang['users']['serviceList']['all'], 'callback_data' => 'services:all:1']],
             [['text' => $textbotlang['users']['serviceList']['archived'], 'callback_data' => $serviceView === '' ? 'services:archived:1' : $returnToServices]],
@@ -2207,12 +2190,15 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     if (!invoiceBelongsToUser($nameloc, $from_id)) {
         return;
     }
-    $marzban_list_get = select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select");
-    if ($marzban_list_get['status_extend'] == "off_extend") {
-        sendmessage($from_id, $textbotlang['users']['extraVolume']['notSupportedPanel'], null, 'html');
+    if (!in_array($nameloc['Status'], CUSTOMER_VISIBLE_SERVICE_STATUSES, true)) {
+        sendmessage($from_id, $textbotlang['users']['status']['infoUnavailable'], null, 'HTML');
         return;
     }
     $marzban_list_get = select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select");
+    if (!$marzban_list_get || $marzban_list_get['status_extend'] == "off_extend" || config_get('shop', 'statusextra') === 'offextra') {
+        sendmessage($from_id, $textbotlang['users']['extraVolume']['notSupportedPanel'], null, 'html');
+        return;
+    }
     $DataUserOut = $ManagePanel->DataUser($nameloc['Service_location'], $nameloc['username']);
     if ($DataUserOut['status'] == "Unsuccessful") {
         sendmessage($from_id, $textbotlang['users']['status']['error'], null, 'html');

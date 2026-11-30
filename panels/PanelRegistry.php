@@ -23,6 +23,13 @@ class PanelRegistry
 
     private static $instances = [];
 
+    public static function supportsExtraVolume(string $type, ManagePanel $manager): bool
+    {
+        $driver = self::driver($type, $manager);
+        return $driver !== null
+            && (new ReflectionMethod($driver, 'extraVolume'))->getDeclaringClass()->getName() !== BasePanelDriver::class;
+    }
+
     public static function driver($type, ManagePanel $manager)
     {
         $type = (string) $type;
