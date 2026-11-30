@@ -1,7 +1,7 @@
 #!/bin/bash
 # Repository and branch used by this fork's installer.
 INSTALL_REPO="OneLegChicken/mirzabot"
-INSTALL_BRANCH="codex/customer-experience"
+INSTALL_BRANCH="main"
 
 # Checking Root Access
 if [[ $EUID -ne 0 ]]; then
@@ -1418,6 +1418,16 @@ function renew_ssl() {
     show_menu
 }
 
+resolve_backup_age() {
+    if ! command -v age >/dev/null 2>&1; then
+        printf 'Installing age for encrypted backups…\n' >&2
+        if ! apt-get install -y age >&2; then
+            apt-get update >&2 && apt-get install -y age >&2 || return 1
+        fi
+    fi
+    command -v age
+}
+
 function backup_bot() {
     clear
     banner
@@ -1457,29 +1467,74 @@ function backup_bot() {
     _kv "DB Host" "${C_DIM}${dbhost}${CR}"
     echo ""
 
-    local backup_date
+    local backup_date backup_file dump_client
+    dump_client=$(command -v mariadb-dump || command -v mysqldump) || {
+        printf 'A MySQL or MariaDB dump client is required to create a backup.\n' >&2
+        return 1
+    }
     backup_date=$(date +"%Y-%m-%d_%H-%M-%S")
-    local backup_file="/root/mirza_backup_${backup_date}.sql"
+    if ! backup_file=$(mktemp --suffix=.sql "/root/mirza_backup_${backup_date}_XXXXXX"); then
+        printf " ${C_BAD}●${CR} Could not create a private backup file in /root.\n"
+        show_menu
+        return 1
+    fi
 
-    # MariaDB's dump has no --ssl-mode; --skip-ssl is its equivalent.
-    local _dump_ssl="--ssl-mode=DISABLED"
-    [ "$DB_SERVICE" = "mariadb" ] && _dump_ssl="--skip-ssl"
-    run_step "Exporting database (${dbname})" \
-        "mysqldump -h '$dbhost' -u '$dbuser' -p'$dbpass' --no-tablespaces $_dump_ssl '$dbname' > '$backup_file'" \
-        || { show_step_error; echo -e "\n ${C_BAD}●${CR} ${C_BAD}Backup failed. See details above.${CR}"; echo ""; printf " ${C_PROMPT}❯${CR} Press Enter to return to the menu... "; read -r _; show_menu; return 1; }
+    local dump_command
+    printf -v dump_command '%q ' "$dump_client" -h "$dbhost" -u "$dbuser" "-p$dbpass" \
+        --single-transaction --quick --no-tablespaces --default-character-set=utf8mb4 --hex-blob "$dbname"
+    printf -v dump_command '%s > %q' "$dump_command" "$backup_file"
+    if ! run_step "Exporting database (${dbname})" "$dump_command" || [ ! -s "$backup_file" ]; then
+        rm -f -- "$backup_file"
+        show_step_error
+        printf " \n ${C_BAD}●${CR} Database backup failed.\n"
+        printf " ${C_PROMPT}❯${CR} Press Enter to return to the menu... "
+        read -r _
+        show_menu
+        return 1
+    fi
+
+    local -a recipient=()
+    local public_key legacy_recipients="${MIRZA_BACKUP_RECIPIENT_FILE:-/etc/mirzabot/backup-recipients.txt}"
+    public_key=$(runuser -u www-data -- php "${CONFIG_PATH%/*}/backup_cli.php" recipient) || public_key=""
+    if [[ "$public_key" =~ ^age1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}$ ]]; then
+        recipient=(--recipient "$public_key")
+    elif [ -f "$legacy_recipients" ] && [ -r "$legacy_recipients" ]; then
+        recipient=(--recipients-file "$legacy_recipients")
+    fi
+    local age_binary=""
+    local encrypted_backup="${backup_file}.age"
+    local encrypted_ok=0
+    if [ "${#recipient[@]}" -eq 2 ] && age_binary=$(resolve_backup_age); then
+        if (umask 077; "$age_binary" --encrypt "${recipient[@]}" --output "$encrypted_backup" -- "$backup_file") && [ -s "$encrypted_backup" ]; then
+            encrypted_ok=1
+            if ! rm -f -- "$backup_file"; then
+                printf " ${C_WARN}!${CR} The original SQL file also remains at %s.\n" "$backup_file"
+            fi
+            backup_file="$encrypted_backup"
+        else
+            rm -f -- "$encrypted_backup"
+            printf " ${C_WARN}!${CR} Encryption failed. The private SQL backup was kept locally.\n"
+        fi
+    fi
 
     local file_size
     file_size=$(du -h "$backup_file" 2>/dev/null | awk '{print $1}')
     _kv "File" "${C_OK}${backup_file}${CR}"
     _kv "Size" "${C_DIM}${file_size}${CR}"
 
-    if [ -n "$bot_token" ] && [ -n "$admin_id" ]; then
+    if [ "$encrypted_ok" -eq 0 ]; then
+        if [ "${#recipient[@]}" -ne 2 ]; then
+            _kv "Telegram" "${C_WARN}Save a recovery key in Web Panel → Settings → Backups once.${CR}"
+        else
+            _kv "Telegram" "${C_WARN}Encryption unavailable. The backup stayed local.${CR}"
+        fi
+    elif [ -n "$bot_token" ] && [ -n "$admin_id" ]; then
         echo ""
         local send_result
         send_result=$(curl -s -o /dev/null -w "%{http_code}" \
             -F "chat_id=${admin_id}" \
             -F "document=@${backup_file}" \
-            -F "caption=📦 Mirza DB Backup (${backup_date})" \
+            -F "caption=📦 Encrypted Mirza DB Backup (${backup_date})" \
             "https://api.telegram.org/bot${bot_token}/sendDocument" 2>/dev/null)
         if [ "$send_result" = "200" ]; then
             _kv "Telegram" "$(_dot ok) ${C_OK}Backup sent to admin chat (${admin_id})${CR}"
@@ -1499,6 +1554,55 @@ function backup_bot() {
     read -r _
     show_menu
 }
+
+restore_database_backup() (
+    local backup_file="$1" identity_file="$2" dbhost="$3" dbname="$4" dbuser="$5" dbpass="$6"
+    local age_binary="${7:-age}"
+    local work input="$backup_file" mysql_client mysql_command mysql_error password cleanup first_line
+    local maria_sandbox='^/\*M!999999\\- enable the sandbox mode \*/[[:space:]]*$'
+    mysql_client=$(command -v mysql || command -v mariadb) || {
+        printf 'A MySQL or MariaDB client is required to restore the database.\n' >&2
+        return 1
+    }
+    umask 077
+    work=$(mktemp -d /tmp/mirza-restore.XXXXXXXX) || return 1
+    printf -v cleanup 'rm -f -- %q %q %q; rmdir -- %q' "$work/restore.sql" "$work/mysql.cnf" "$work/mysql-error" "$work"
+    trap "$cleanup" EXIT
+    trap 'exit 1' HUP INT TERM
+
+    if [[ "${backup_file,,}" == *.sql.age ]]; then
+        printf 'Decrypting and checking the backup before importing…\n'
+        if ! "$age_binary" --decrypt --identity "$identity_file" --output "$work/restore.sql" -- "$backup_file" \
+            || [ ! -s "$work/restore.sql" ]; then
+            printf 'Decryption failed. The database was not changed.\n' >&2
+            return 1
+        fi
+        input="$work/restore.sql"
+    fi
+
+    password=${dbpass//\\/\\\\}
+    password=${password//\"/\\\"}
+    password=${password//$'\n'/\\n}
+    password=${password//$'\r'/\\r}
+    printf '[client]\npassword="%s"\n' "$password" > "$work/mysql.cnf" || return 1
+    mysql_error="$work/mysql-error"
+    printf -v mysql_command '%q ' "$mysql_client" "--defaults-extra-file=$work/mysql.cnf" \
+        --binary-mode --default-character-set=utf8mb4 "--host=$dbhost" "--user=$dbuser" "--database=$dbname"
+    IFS= read -r -n 128 first_line < "$input"
+    # MySQL clients may reject the MariaDB-only sandbox instruction at the start of a dump.
+    if [[ "$first_line" =~ $maria_sandbox ]] \
+        && [[ "$("$mysql_client" --no-defaults --version)" != *MariaDB* ]]; then
+        printf -v mysql_command 'set -o pipefail; tail -n +2 -- %q | %s > /dev/null 2> %q' "$input" "$mysql_command" "$mysql_error"
+    else
+        printf -v mysql_command '%s < %q > /dev/null 2> %q' "$mysql_command" "$input" "$mysql_error"
+    fi
+    if ! run_step "Importing database (${dbname})" "$mysql_command"; then
+        # Client errors can include complete INSERT statements from the dump.
+        grep -m 1 -Eo '^ERROR [0-9]+( \([A-Z0-9]+\))?( at line [0-9]+)?' "$mysql_error" >&2 || true
+        printf 'Import failed and may have applied part of the SQL dump.\n' >&2
+        return 1
+    fi
+)
 
 function import_bot() {
     clear
@@ -1545,7 +1649,7 @@ function import_bot() {
         sz=$(du -h "$f" 2>/dev/null | awk '{print $1}')
         printf " ${C_KEY}[%d]${CR}  ${C_TXT}%s${CR}  ${C_DIM}(%s)${CR}\n" "$i" "$(basename "$f")" "$sz"
         i=$((i + 1))
-    done < <(find /root -maxdepth 1 -name 'mirza_backup_*.sql' -type f 2>/dev/null | sort -r)
+    done < <(find /root -maxdepth 1 -type f \( -name 'mirza_backup_*.sql' -o -name 'mirza_backup_*.sql.age' \) 2>/dev/null | sort -r)
 
     if [ "${#files[@]}" -eq 0 ]; then
         printf " ${C_WARN}!${CR} ${C_WARN}No backup files found in /root/${CR}\n"
@@ -1561,20 +1665,40 @@ function import_bot() {
     if [[ "$choice" =~ ^[0-9]+$ ]] && [ "$choice" -ge 1 ] && [ "$choice" -le "${#files[@]}" ]; then
         sql_file="${files[$((choice - 1))]}"
     elif [ "$choice" = "0" ] || [ -z "$choice" ]; then
-        printf " ${C_PROMPT}❯${CR} Enter the full path to the .sql file: "
+        printf " ${C_PROMPT}❯${CR} Enter the full path to the .sql or .sql.age file: "
         read -r sql_file
     else
         sql_file="$choice"
     fi
 
-    if [ -z "$sql_file" ] || [ ! -f "$sql_file" ]; then
-        printf "\n    ${C_BAD}●${CR} ${C_BAD}File not found: %s${CR}\n" "$sql_file"
+    if [ -z "$sql_file" ] || [ ! -f "$sql_file" ] || [ ! -r "$sql_file" ] || [ ! -s "$sql_file" ]; then
+        printf "\n    ${C_BAD}●${CR} Backup is missing, unreadable, or empty: %s\n" "$sql_file"
         echo ""
         printf " ${C_PROMPT}❯${CR} Press Enter to return to the menu... "
         read -r _
         show_menu
         return 1
     fi
+
+    local identity_file="" age_binary=""
+    case "${sql_file,,}" in
+        *.sql.age)
+            identity_file="${MIRZA_BACKUP_IDENTITY_FILE:-}"
+            if [ -z "$identity_file" ]; then
+                printf " ${C_PROMPT}❯${CR} Enter the path to your backup private key file: "
+                read -r identity_file
+            fi
+            if [ ! -f "$identity_file" ] || [ ! -r "$identity_file" ]; then
+                printf 'The backup private key file is missing or unreadable.\n'
+                return 1
+            fi
+            ;;
+        *.sql) ;;
+        *)
+            printf 'Choose a .sql or .sql.age database backup.\n'
+            return 1
+            ;;
+    esac
 
     local file_size
     file_size=$(du -h "$sql_file" 2>/dev/null | awk '{print $1}')
@@ -1595,9 +1719,13 @@ function import_bot() {
     fi
     echo ""
 
-    run_step "Importing database (${dbname})" \
-        "mysql -h '$dbhost' -u '$dbuser' -p'$dbpass' '$dbname' < '$sql_file'" \
-        || { show_step_error; echo -e "\n ${C_BAD}●${CR} ${C_BAD}Import failed. See details above.${CR}"; echo ""; printf " ${C_PROMPT}❯${CR} Press Enter to return to the menu... "; read -r _; show_menu; return 1; }
+    if [[ "${sql_file,,}" == *.sql.age ]] && ! age_binary=$(resolve_backup_age); then
+        printf 'Automatic encryption setup failed. You can still decrypt on your computer and import the SQL.\n'
+        return 1
+    fi
+    if ! restore_database_backup "$sql_file" "$identity_file" "$dbhost" "$dbname" "$dbuser" "$dbpass" "$age_binary"; then
+        return 1
+    fi
 
     local DOMAIN_NAME=""
     if [ -f "$CONFIG_PATH" ]; then
@@ -1681,7 +1809,7 @@ function show_help_screen() {
     _kv "migrate" "${C_DIM}Migrate Free -> Pro${CR}"
     _kv "renew" "${C_DIM}Renew the bot domain SSL certificate${CR}"
     _kv "backup" "${C_DIM}Backup database & send to Telegram${CR}"
-    _kv "import" "${C_DIM}Import database from SQL file (Beta)${CR}"
+    _kv "import" "${C_DIM}Import an encrypted or plain SQL backup${CR}"
     _kv "update-php" "${C_DIM}Upgrade PHP to ${PHP_MIN_VERSION}+ and reconfigure Apache${CR}"
     _kv "menu" "${C_DIM}Open this interactive panel (default)${CR}"
 
@@ -2799,7 +2927,7 @@ EOF
     _kv "Config" "${BOT_DIR}/config.php"
     _sec "Next"
     printf " ${C_KEY}%-14s${CR} %s\n" "mirza" "open the menu any time"
-    printf " ${C_KEY}%-14s${CR} %s\n" "mirza backup" "send a database backup to Telegram"
+    printf " ${C_KEY}%-14s${CR} %s\n" "mirza backup" "create an encrypted Telegram backup"
     echo ""
     _rule
     echo ""
@@ -3291,8 +3419,8 @@ print_usage() {
     remove             Remove Mirza
     migrate            Migrate Free -> Pro
     renew              Renew the bot domain SSL certificate
-    backup             Backup database & send to Telegram
-    import             Import database from SQL file (Beta)
+    backup             Backup database and send the encrypted file to Telegram
+    import             Import a .sql.age or .sql database backup
     update-php         Upgrade PHP to the required version (${PHP_MIN_VERSION}+)
     menu               Show interactive menu (default)
 
