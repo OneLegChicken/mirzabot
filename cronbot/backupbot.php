@@ -2,6 +2,7 @@
 chdir(__DIR__);
 require_once '../config.php';
 require_once '../function.php';
+require_once __DIR__ . '/../backup_support.php';
 $textbotlang = languagechange();
 require_once '../botapi.php';
 
@@ -175,11 +176,11 @@ function backupDumpDatabaseWithPdo(PDO $pdo, $targetFile)
     return is_file($targetFile) && filesize($targetFile) > 0;
 }
 
-function backupSendEncrypted(string $source, string $recipientFile, array $message): bool
+function backupSendEncrypted(string $source, array $recipient, array $message, string $ageBinary): bool
 {
     $encrypted = $source . '.age';
     try {
-        $command = 'age --encrypt --recipients-file ' . escapeshellarg($recipientFile)
+        $command = escapeshellarg($ageBinary) . ' --encrypt ' . implode(' ', array_map('escapeshellarg', $recipient))
             . ' --output ' . escapeshellarg($encrypted)
             . ' -- ' . escapeshellarg($source) . ' 2>&1';
         exec($command, $output, $exitCode);
@@ -204,40 +205,17 @@ if (isTelegramChatIdEmpty($setting['Channel_Report'] ?? '')) {
     return;
 }
 
-$backupRecipientFile = defined('MIRZA_BACKUP_RECIPIENT_FILE')
-    ? MIRZA_BACKUP_RECIPIENT_FILE
-    : (getenv('MIRZA_BACKUP_RECIPIENT_FILE') ?: '/etc/mirzabot/backup-recipients.txt');
-if (!isExecAvailable() || !is_file($backupRecipientFile) || !is_readable($backupRecipientFile)) {
-    throw new RuntimeException('Mirza backup: scheduled delivery requires PHP exec, age and a readable backup recipient file.');
+$backupRecipient = backupEncryptionRecipient();
+if ($backupRecipient === []) {
+    throw new RuntimeException('Mirza backup: save a recovery recipient in the web panel under Settings → Backups.');
 }
-exec('command -v age 2>/dev/null', $backupAgePath, $backupAgeStatus);
-if ($backupAgeStatus !== 0) {
-    throw new RuntimeException('Mirza backup: age is not on the cron PATH.');
-}
-
-$backupTempRoot = realpath(sys_get_temp_dir());
-if ($backupTempRoot === false) {
-    throw new RuntimeException('Mirza backup: no temporary directory is available.');
-}
-$backupWebRoots = [dirname(__DIR__)];
-if (!empty($_SERVER['DOCUMENT_ROOT'])) {
-    $backupWebRoots[] = $_SERVER['DOCUMENT_ROOT'];
-}
-foreach ($backupWebRoots as $backupWebRoot) {
-    $backupWebRoot = realpath($backupWebRoot);
-    if ($backupWebRoot !== false && str_starts_with($backupTempRoot . DIRECTORY_SEPARATOR, rtrim($backupWebRoot, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR)) {
-        throw new RuntimeException('Mirza backup: the temporary directory must be outside the web root.');
-    }
-}
-$backupWorkDir = $backupTempRoot . DIRECTORY_SEPARATOR . 'mirza-backup-' . bin2hex(random_bytes(12));
-if (!mkdir($backupWorkDir, 0700)) {
-    throw new RuntimeException('Mirza backup: could not create a private temporary directory.');
-}
+$backupWorkDir = backupPrivateWorkDir();
 
 $backupTarget = ['chat_id' => $setting['Channel_Report'], 'message_thread_id' => $reportbackup];
 $backupStamp = date('Y-m-d_H-i-s');
 $backupFailed = false;
 try {
+    $ageBinary = backupAgeExecutable($backupWorkDir);
     $botlist = select("botsaz", "*", null, null, "fetchAll");
     foreach ($botlist ?: [] as $bot) {
         $botFolder = dirname(__DIR__) . '/vpnbot/' . $bot['id_user'] . $bot['username'];
@@ -250,7 +228,7 @@ try {
             continue;
         }
         try {
-            if (!backupSendEncrypted($archive, $backupRecipientFile, $backupTarget + ['caption' => "Encrypted agent backup for @{$bot['username']}"])) {
+            if (!backupSendEncrypted($archive, $backupRecipient, $backupTarget + ['caption' => "Encrypted agent backup for @{$bot['username']}"], $ageBinary)) {
                 $backupFailed = true;
             }
         } finally {
@@ -273,7 +251,7 @@ try {
         $isDumped = backupDumpDatabaseWithPdo($pdo, $backupFile);
     }
 
-    if (!$isDumped || !backupSendEncrypted($backupFile, $backupRecipientFile, $backupTarget + ['caption' => $textbotlang['Admin']['report']['backupCaption']])) {
+    if (!$isDumped || !backupSendEncrypted($backupFile, $backupRecipient, $backupTarget + ['caption' => $textbotlang['Admin']['report']['backupCaption']], $ageBinary)) {
         $backupFailed = true;
     }
 } finally {

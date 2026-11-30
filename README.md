@@ -203,32 +203,15 @@ mirza update --channel release
 
 Mirza sends only encrypted `.age` backup files to Telegram. This applies to scheduled database and agent backups in the report chat and manual backups from **[6] Backup database**. Until encryption is configured, scheduled delivery is skipped and a manual SQL backup stays under `/root` with owner-only permissions.
 
-### Set up a key once for your hosts
+### Enable automatic encrypted backups
 
-Install [age](https://age-encryption.org/) on your computer and generate a dedicated key.
+1. Sign in as the bot owner and open **Web Panel → Settings → Backups**.
+2. Choose **Generate and download recovery key**. Your browser downloads `mirza-backup.key` directly to your computer.
+3. Confirm that you saved the key and choose **Save backup settings**. Mirza keeps the public key in the database and prepares [age](https://age-encryption.org/) automatically when a backup or restore needs it. Scheduled backups continue using the configured Telegram report chat.
 
-```bash
-age-keygen -o mirza-backup.key
-age-keygen -y mirza-backup.key > backup-recipients.txt
-```
+To use the same recovery key on another VPS or cPanel host, copy the `age1…` public key from the first panel to the second one. You can also find it in the downloaded file's `# public key:` line. Keep a secure copy of the private key on your computer. An existing native age public key can be entered in the same form.
 
-In Windows PowerShell, write the recipient file using `age-keygen -y mirza-backup.key | Set-Content -Encoding ascii backup-recipients.txt`.
-
-Keep a secure copy of `mirza-backup.key` outside Telegram and off your hosts during normal operation. Copy the same public `backup-recipients.txt` to each host. Backups from those hosts can all be opened with your existing private key.
-
-On Ubuntu, install the recipient file for both scheduled and manual backups.
-
-```bash
-sudo apt install age
-sudo install -d -m 0755 /etc/mirzabot
-sudo install -m 0644 backup-recipients.txt /etc/mirzabot/backup-recipients.txt
-```
-
-On shared hosting, scheduled backups require `age` on the cron user's PATH and PHP `exec`. Keep the recipient file outside `public_html` and point Mirza to it in the hosting account's `config.php`.
-
-```php
-define('MIRZA_BACKUP_RECIPIENT_FILE', '/home/your-account/backup-recipients.txt');
-```
+Automatic setup supports Linux x86-64 and ARM64. Shared hosting must allow the PHP cron job to run executables and, when age is missing, download the verified release over HTTPS. Existing recipient files remain supported.
 
 ### Move and restore a backup
 

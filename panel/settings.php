@@ -3,6 +3,33 @@ require_once __DIR__ . '/inc/config.php';
 require_once __DIR__ . '/inc/icons.php';
 require_auth();
 
+$sessionAdmin = db_fetch($pdo, 'SELECT id_admin FROM admin WHERE username = ?', [$_SESSION['admin_user']]);
+$configuredOwner = (string) $adminnumber;
+$canManageBackups = $configuredOwner !== '' && (string) ($sessionAdmin['id_admin'] ?? '') === $configuredOwner;
+$backupLabels = $textbotlang['panel']['backupSettings'];
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_backup_recipient') {
+    if (!$canManageBackups) {
+        http_response_code(403);
+        exit;
+    }
+    $token = $_POST['_csrf'] ?? '';
+    if (!is_string($token) || $token === '' || !csrf_check_value($token)) {
+        http_response_code(403);
+        exit($textbotlang['panel']['configInvalidRequest']);
+    }
+    require_once __DIR__ . '/../backup_support.php';
+    $recipient = is_string($_POST['recipient'] ?? null) ? trim($_POST['recipient']) : '';
+    if (!backupRecipientIsValid($recipient) || ($_POST['saved_key'] ?? '') !== '1') {
+        flash('error', $backupLabels['invalid']);
+    } else {
+        config_set('backup', 'age_recipient', $recipient);
+        flash('success', $backupLabels['saved']);
+    }
+    header('Location: settings.php?tab=backups');
+    exit;
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'change_password') {
     csrf_check_post();
     $cur = $_POST['current_password'] ?? '';
@@ -32,6 +59,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'chang
 }
 
 $tab = $_GET['tab'] ?? 'appearance';
+if ($tab === 'backups' && !$canManageBackups) {
+    http_response_code(403);
+    exit;
+}
 
 $themes = [
     'navy' => ['name' => $textbotlang['panel']['settingsThemeBlueSea'], 'desc' => $textbotlang['panel']['settingsThemeBlueSeaDesc'], 'c' => ['#0F172A', '#1E293B', '#06B6D4', '#22C55E'], 'dark' => true],
@@ -50,6 +81,9 @@ $tabs = [
     'security' => ['icon' => 'block', 'label' => $textbotlang['panel']['settingsTabSecurity']],
     'system' => ['icon' => 'dashboard', 'label' => $textbotlang['panel']['settingsTabSystem']],
 ];
+if ($canManageBackups) {
+    $tabs['backups'] = ['icon' => 'settings', 'label' => $backupLabels['title']];
+}
 
 $pageTitle = $textbotlang['panel']['settingsTitle'];
 $activeNav = 'settings';
@@ -223,6 +257,43 @@ include __DIR__ . '/inc/layout_head.php';
             </div>
         </div>
     </div>
+
+<?php elseif ($tab === 'backups'):
+    require_once __DIR__ . '/../backup_support.php';
+    $recipient = configuredBackupRecipient();
+    ?>
+    <div class="card fade-up">
+        <div class="card-head">
+            <div>
+                <div class="card-title"><?= htmlspecialchars($backupLabels['title']) ?></div>
+                <div class="card-subtitle"><?= htmlspecialchars($backupLabels['description']) ?></div>
+            </div>
+        </div>
+        <form method="POST" class="card-body" style="display:grid;gap:14px">
+            <input type="hidden" name="_csrf" value="<?= htmlspecialchars(csrf_token()) ?>">
+            <input type="hidden" name="action" value="save_backup_recipient">
+            <?php if ($recipient !== ''): ?>
+                <p><?= htmlspecialchars($backupLabels['rotation']) ?></p>
+            <?php endif; ?>
+            <div>
+                <button type="button" id="generate-backup-key" class="btn btn-ghost"
+                    data-success="<?= htmlspecialchars($backupLabels['downloaded']) ?>"
+                    data-error="<?= htmlspecialchars($backupLabels['browserError']) ?>">
+                    <?= htmlspecialchars($backupLabels['generate']) ?>
+                </button>
+                <p id="backup-key-status" role="status"></p>
+            </div>
+            <label for="backup-recipient"><?= htmlspecialchars($backupLabels['publicKey']) ?></label>
+            <input type="text" id="backup-recipient" class="input" name="recipient" dir="ltr" required maxlength="62"
+                placeholder="age1…" autocomplete="off" spellcheck="false" value="<?= htmlspecialchars($recipient) ?>">
+            <label>
+                <input type="checkbox" name="saved_key" value="1" required>
+                <?= htmlspecialchars($backupLabels['confirm']) ?>
+            </label>
+            <div><button type="submit" class="btn btn-primary"><?= htmlspecialchars($backupLabels['save']) ?></button></div>
+        </form>
+    </div>
+    <script type="module" src="js/backup-settings.js"></script>
 
 <?php elseif ($tab === 'system'): ?>
 

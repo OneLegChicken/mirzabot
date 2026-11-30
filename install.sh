@@ -1386,6 +1386,14 @@ function renew_ssl() {
     show_menu
 }
 
+resolve_backup_age() {
+    if command -v age >/dev/null 2>&1; then
+        command -v age
+    else
+        php "${1%/*}/backup_cli.php" runtime
+    fi
+}
+
 function backup_bot() {
     clear
     banner
@@ -1451,11 +1459,13 @@ function backup_bot() {
         return 1
     fi
 
-    local recipients="${MIRZA_BACKUP_RECIPIENT_FILE:-/etc/mirzabot/backup-recipients.txt}"
+    local -a recipient=()
+    mapfile -t recipient < <(php "${CONFIG_PATH%/*}/backup_cli.php" recipient)
+    local age_binary=""
     local encrypted_backup="${backup_file}.age"
     local encrypted_ok=0
-    if [ -f "$recipients" ] && [ -r "$recipients" ] && command -v age >/dev/null 2>&1; then
-        if (umask 077; age --encrypt --recipients-file "$recipients" --output "$encrypted_backup" -- "$backup_file") && [ -s "$encrypted_backup" ]; then
+    if [ "${#recipient[@]}" -eq 2 ] && age_binary=$(resolve_backup_age "$CONFIG_PATH"); then
+        if (umask 077; "$age_binary" --encrypt "${recipient[@]}" --output "$encrypted_backup" -- "$backup_file") && [ -s "$encrypted_backup" ]; then
             encrypted_ok=1
             if ! rm -f -- "$backup_file"; then
                 printf " ${C_WARN}!${CR} The original SQL file also remains at %s.\n" "$backup_file"
@@ -1473,7 +1483,11 @@ function backup_bot() {
     _kv "Size" "${C_DIM}${file_size}${CR}"
 
     if [ "$encrypted_ok" -eq 0 ]; then
-        _kv "Telegram" "${C_WARN}Disabled for unencrypted backups. Configure age and ${recipients}.${CR}"
+        if [ "${#recipient[@]}" -ne 2 ]; then
+            _kv "Telegram" "${C_WARN}Save a recovery key in Web Panel → Settings → Backups once.${CR}"
+        else
+            _kv "Telegram" "${C_WARN}Encryption unavailable. The backup stayed local.${CR}"
+        fi
     elif [ -n "$bot_token" ] && [ -n "$admin_id" ]; then
         echo ""
         local send_result
@@ -1503,6 +1517,7 @@ function backup_bot() {
 
 restore_database_backup() (
     local backup_file="$1" identity_file="$2" dbhost="$3" dbname="$4" dbuser="$5" dbpass="$6"
+    local age_binary="${7:-age}"
     local work input="$backup_file" mysql_client mysql_command mysql_error password cleanup first_line
     local maria_sandbox='^/\*M!999999\\- enable the sandbox mode \*/[[:space:]]*$'
     mysql_client=$(command -v mysql || command -v mariadb) || {
@@ -1517,7 +1532,7 @@ restore_database_backup() (
 
     if [[ "${backup_file,,}" == *.sql.age ]]; then
         printf 'Decrypting and checking the backup before importing…\n'
-        if ! age --decrypt --identity "$identity_file" --output "$work/restore.sql" -- "$backup_file" \
+        if ! "$age_binary" --decrypt --identity "$identity_file" --output "$work/restore.sql" -- "$backup_file" \
             || [ ! -s "$work/restore.sql" ]; then
             printf 'Decryption failed. The database was not changed.\n' >&2
             return 1
@@ -1625,13 +1640,9 @@ function import_bot() {
         return 1
     fi
 
-    local identity_file=""
+    local identity_file="" age_binary=""
     case "${sql_file,,}" in
         *.sql.age)
-            if ! command -v age >/dev/null 2>&1; then
-                printf 'Install age to restore encrypted backups, or decrypt the file on your computer and import the SQL.\n'
-                return 1
-            fi
             identity_file="${MIRZA_BACKUP_IDENTITY_FILE:-}"
             if [ -z "$identity_file" ]; then
                 printf " ${C_PROMPT}❯${CR} Enter the path to your backup private key file: "
@@ -1668,7 +1679,11 @@ function import_bot() {
     fi
     echo ""
 
-    if ! restore_database_backup "$sql_file" "$identity_file" "$dbhost" "$dbname" "$dbuser" "$dbpass"; then
+    if [[ "${sql_file,,}" == *.sql.age ]] && ! age_binary=$(resolve_backup_age "$CONFIG_PATH"); then
+        printf 'Automatic encryption setup failed. You can still decrypt on your computer and import the SQL.\n'
+        return 1
+    fi
+    if ! restore_database_backup "$sql_file" "$identity_file" "$dbhost" "$dbname" "$dbuser" "$dbpass" "$age_binary"; then
         return 1
     fi
 
