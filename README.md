@@ -16,6 +16,8 @@
 - [Payment Gateways](#-payment-gateways)
 - [Features](#️-features)
 - [Installation](#-installation)
+  - [Shared hosting and cPanel](#shared-hosting-and-cpanel)
+  - [Ubuntu or Debian VPS](#ubuntu-or-debian-vps)
 - [Command Line](#-command-line)
 - [Encrypted Backups](#encrypted-backups)
 - [Languages](#-languages)
@@ -136,7 +138,20 @@ The full manual is at **[mirzabot.com/docs](https://mirzabot.com/docs/)**: 61 pa
 
 ## 🚀 Installation
 
-### Requirements
+### Shared hosting and cPanel
+
+Download the **0.9.5 hosting bundle** from GitHub Releases. It includes Composer dependencies and a browser installer, so you can set it up through cPanel without SSH or Composer. [Download `mirzabot-host-0.9.5.zip`](https://github.com/OneLegChicken/mirzabot/releases/download/0.9.5/mirzabot-host-0.9.5.zip) · [Release and SHA-256 checksum](https://github.com/OneLegChicken/mirzabot/releases/tag/0.9.5)
+
+1. Create a dedicated subdomain such as `bot.example.com` with an empty document root and a working HTTPS certificate. Select **PHP 8.5.4 or later in the 8.5 series**, or **PHP 8.4.27 or later in the 8.4 series**, for that subdomain. The installer checks the PHP extensions and `.htaccess` support. Keep your website in its existing document root. [cPanel MultiPHP Manager](https://docs.cpanel.net/cpanel/software/multiphp-manager-for-cpanel/)
+2. Use **Database Wizard** to create a MySQL or MariaDB database and a user with privileges on that database. Keep the full names including any cPanel prefixes. [cPanel Database Wizard](https://docs.cpanel.net/cpanel/databases/database-wizard/)
+3. Upload the `mirzabot-host-0.9.5.zip` release asset through **File Manager**. Extract it into the bot subdomain’s document root so `index.php`, `.htaccess`, `install/`, and `vendor/` are directly in that directory. Remove the uploaded ZIP after extraction. [cPanel File Manager](https://docs.cpanel.net/cpanel/files/file-manager/)
+4. Open `https://bot.example.com/install/`. Complete the checks, then enter the database details, BotFather token, and numeric Telegram admin ID. The wizard creates the tables and registers the Telegram webhook.
+5. If the wizard shows a **Cron Jobs** step, add the commands it displays in cPanel. Use the PHP CLI option with the host’s compatible PHP binary when available. Finish setup and remove the temporary cron test entry if you created one. [cPanel Cron Jobs](https://docs.cpanel.net/cpanel/advanced/cron-jobs/)
+6. Send `/start` to your bot. Open `https://bot.example.com/panel/` for the web admin panel.
+
+Scheduled encrypted backups require a host that lets the PHP cron job run `age`. See [Encrypted Backups](#encrypted-backups) for recovery-key setup and host requirements.
+
+### Ubuntu or Debian VPS
 
 | | |
 |---|---|
@@ -146,15 +161,13 @@ The full manual is at **[mirzabot.com/docs](https://mirzabot.com/docs/)**: 61 pa
 
 > 💡 Start from a fresh server with no web server, database or panel on it.
 
-### Install, update, remove
-
-Run this as **root**:
+Run the installer as **root** on the VPS.
 
 ```bash
 curl -fL -o install.sh https://raw.githubusercontent.com/OneLegChicken/mirzabot/main/install.sh && bash install.sh
 ```
 
-To install or update from this fork’s `main`, select **[3] Feature (main)** when the installer asks for a version.
+Select **[1] Automatic** for the latest tagged release. Select **[3] Feature (main)** when you want the latest commit on this fork’s `main` branch.
 
 After the first install, open the same menu any time with `mirza`:
 
@@ -162,6 +175,7 @@ After the first install, open the same menu any time with `mirza`:
 1) Install          4) Update PHP       7) Migrate Free → Pro
 2) Update           5) Renew SSL        8) Help
 3) Remove           6) Backup database  9) Import database
+10) Rollback        11) Update system
                                         0) Exit
 ```
 
@@ -195,8 +209,8 @@ The menu items can also run directly, which is handy for scripts.
 | `-h`, `--help` | Show help |
 
 ```bash
-mirza install --token 123:ABC --admin 111 --domain bot.example.com --version 0.9.1
-mirza update --channel beta
+mirza install --version 0.9.5
+mirza update --channel release
 ```
 
 The installer shows the source branch or tag and commit before downloading an update. Installations made with an older installer show an unknown source until the next update. Use **Feature** or `--channel beta` when the fork has no tagged release.

@@ -524,7 +524,7 @@ function mirza_install_paths_check(): array
     foreach (mirza_install_required_directories() as $directory => $reason) {
         $items[] = is_dir($root . '/' . $directory)
             ? mirza_install_item('ok', 'پوشه ' . $directory, 'موجود است', $reason)
-            : mirza_install_item('fail', 'پوشه ' . $directory, 'یافت نشد', $reason . ($directory === 'vendor' ? ' — به‌جای زیپ سورس گیت‌هاب، فایل mirzabot-hosting-<نسخه>.zip را از بخش Releases دانلود و در ریشه هاست اکسترکت کنید؛ آن نسخه شامل پوشه vendor است.' : ' — فایل‌های سورس ناقص آپلود شده‌اند.'));
+            : mirza_install_item('fail', 'پوشه ' . $directory, 'یافت نشد', $reason . ($directory === 'vendor' ? ' — به‌جای زیپ سورس گیت‌هاب، فایل mirzabot-host-<نسخه>.zip را از بخش Releases دانلود و در ریشه هاست اکسترکت کنید؛ آن نسخه شامل پوشه vendor است.' : ' — فایل‌های سورس ناقص آپلود شده‌اند.'));
     }
 
     $missingFiles = [];
