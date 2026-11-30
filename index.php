@@ -5957,7 +5957,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     step('home', $from_id);
     $PaymentReport = select("payment_report", "*", "id_order", $user['Processing_value'], "select");
     if (!$PaymentReport || $PaymentReport['Payment_Method'] !== 'arze digital offline'
-        || !saveCustomerPaymentReceipt($pdo, $PaymentReport, (string) $from_id, "$text $caption", $photo ? (string) $photoid : null)) {
+        || !saveCustomerPaymentReceipt($pdo, $PaymentReport, (string) $from_id, "$text $caption", $photo ? (string) $photoid : null, $photoUniqueId)) {
         sendmessage($from_id, $textbotlang['users']['Balance']['restartPurchaseOrPay'], $keyboard, 'HTML');
         return;
     }
@@ -6061,7 +6061,8 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     step('home', $from_id);
     $PaymentReport = select("payment_report", "*", "id_order", $user['Processing_value']);
     if (!$PaymentReport || !in_array($PaymentReport['Payment_Method'], ['cart to cart', 'DigiPay credit'], true)
-        || !saveCustomerPaymentReceipt($pdo, $PaymentReport, (string) $from_id, receiptFileId: (string) $photoid)) {
+        || !saveCustomerPaymentReceipt($pdo, $PaymentReport, (string) $from_id, receiptFileId: (string) $photoid,
+            receiptFileUniqueId: $photoUniqueId)) {
         sendmessage($from_id, $textbotlang['users']['orderTracking']['receiptUnavailable'], $keyboard, 'HTML');
         return;
     }
@@ -6145,11 +6146,15 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $receiptMessage = 'sendReceipt';
     }
     if ($isDigipay) {
+        $receiptLabels = $textbotlang['Admin']['receiptQueue'];
         $grossAmount = (int) ($PaymentReport['gross_amount'] ?? 0);
         $payable = number_format($grossAmount > 0 ? $grossAmount : (int) $PaymentReport['price']);
         $textsendrasid = "💳 رسید دیجی‌پی — مبلغ نهایی: {$payable} تومان\n\n" . $textsendrasid;
+        if (repeatedDigiPayReceipt($pdo, (int) $PaymentReport['id'])) {
+            $textsendrasid .= "\n\n" . $receiptLabels['repeatedPhoto'];
+        }
         $reviewButtons = json_decode($Confirm_pay, true);
-        $reviewButtons['inline_keyboard'][0][0]['text'] = 'بررسی پرداخت دیجی‌پی';
+        $reviewButtons['inline_keyboard'][0][0]['text'] = $receiptLabels['reviewDigipay'];
         array_shift($reviewButtons['inline_keyboard'][1]);
         $Confirm_pay = json_encode($reviewButtons, JSON_UNESCAPED_UNICODE);
     }

@@ -268,14 +268,57 @@ function customerOrderReceiptKeyboard(array $labels, int $paymentId): string
     ]]]);
 }
 
-function saveCustomerPaymentReceipt(PDO $pdo, array $payment, string $owner, ?string $receiptReference = null, ?string $receiptFileId = null): bool
+const REPEATED_DIGIPAY_RECEIPT = "p.Payment_Method = 'DigiPay credit' AND (
+    EXISTS (SELECT 1 FROM payment_receipt_photo photo
+        WHERE photo.photo_key = UNHEX(SHA2(CONCAT('file:', NULLIF(p.receipt_file_id, '')), 256))
+        AND photo.payment_id <> p.id)
+    OR EXISTS (SELECT 1 FROM payment_receipt_photo photo
+        WHERE photo.photo_key = UNHEX(SHA2(CONCAT('unique:', p.receipt_file_unique_id), 256))
+        AND photo.payment_id <> p.id)
+)";
+
+function repeatedDigiPayReceipt(PDO $pdo, int $id): bool
 {
-    $statement = $pdo->prepare("UPDATE payment_report SET payment_Status = 'waiting', at_updated = ?,
-            dec_not_confirmed = COALESCE(?, dec_not_confirmed), receipt_file_id = COALESCE(?, receipt_file_id)
-        WHERE id = ? AND id_user = ? AND Payment_Method = ? AND payment_Status IN ('Unpaid', 'waiting')");
-    $statement->execute([date('Y/m/d H:i:s'), $receiptReference, $receiptFileId, $payment['id'], $owner, $payment['Payment_Method']]);
+    $statement = $pdo->prepare('SELECT ' . REPEATED_DIGIPAY_RECEIPT . ' FROM payment_report p WHERE p.id = ?');
+    $statement->execute([$id]);
+    return (bool) $statement->fetchColumn();
+}
+
+function saveCustomerPaymentReceipt(PDO $pdo, array $payment, string $owner, ?string $receiptReference = null,
+    ?string $receiptFileId = null, ?string $receiptFileUniqueId = null): bool
+{
+    $receiptFileUniqueId = $receiptFileUniqueId !== null && strlen($receiptFileUniqueId) <= 128 && $receiptFileUniqueId !== ''
+        ? $receiptFileUniqueId : null;
+    $pdo->beginTransaction();
+    try {
+        $statement = $pdo->prepare("UPDATE payment_report SET payment_Status = 'waiting', at_updated = ?,
+                dec_not_confirmed = COALESCE(?, dec_not_confirmed), receipt_file_id = COALESCE(?, receipt_file_id),
+                receipt_file_unique_id = CASE WHEN ? IS NULL THEN receipt_file_unique_id ELSE ? END
+            WHERE id = ? AND id_user = ? AND Payment_Method = ? AND payment_Status IN ('Unpaid', 'waiting')");
+        $statement->execute([date('Y/m/d H:i:s'), $receiptReference, $receiptFileId, $receiptFileId, $receiptFileUniqueId,
+            $payment['id'], $owner, $payment['Payment_Method']]);
+        if ($statement->rowCount() !== 1) {
+            return false;
+        }
+        if ($receiptFileId !== null && $receiptFileId !== '') {
+            $insert = $pdo->prepare('INSERT INTO payment_receipt_photo (photo_key, payment_id) VALUES (UNHEX(?), ?)
+                ON DUPLICATE KEY UPDATE payment_receipt_photo.payment_id = payment_receipt_photo.payment_id');
+            $insert->execute([hash('sha256', 'file:' . $receiptFileId), $payment['id']]);
+            if ($receiptFileUniqueId !== null) {
+                $insert->execute([hash('sha256', 'unique:' . $receiptFileUniqueId), $payment['id']]);
+            }
+        }
+        $pdo->commit();
+    } catch (PDOException $error) {
+        error_log('Could not store payment receipt for payment record ' . (int) $payment['id']);
+        return false;
+    } finally {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+    }
     clearSelectCache('payment_report');
-    return $statement->rowCount() === 1;
+    return true;
 }
 
 function showCustomerOrders(PDO $pdo, string $owner, int $messageId, array $messages, int $page, ?int $paymentId, bool $supportEnabled): void

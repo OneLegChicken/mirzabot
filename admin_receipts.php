@@ -14,6 +14,7 @@ function adminReceiptRows(PDO $pdo, int $page, ?int $receiptId = null): array
     $received = "COALESCE(NULLIF(p.at_updated, ''), NULLIF(p.time, ''))";
     $stmt = $pdo->prepare("SELECT p.id, p.id_order, p.id_user, p.Payment_Method, p.price, p.fee_amount,
             p.gross_amount, p.order_type, p.receipt_file_id,
+            (" . REPEATED_DIGIPAY_RECEIPT . ") AS repeated_receipt,
             p.id_invoice AS legacy_context,
             (SELECT i.id_invoice FROM invoice i WHERE i.id_payment = p.id_order AND i.id_user = p.id_user LIMIT 1) AS linked_invoice,
             (SELECT s.type FROM service_other s WHERE s.id_payment = p.id_order AND s.id_user = p.id_user ORDER BY s.id DESC LIMIT 1) AS service_type,
@@ -65,7 +66,39 @@ function adminReceiptText(array $receipt, array $labels, array $orderLabels, int
     $code = htmlspecialchars((string) $receipt['id_order'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     return '🔹 <code>' . $code . '</code> · <b>' . $method . '</b>'
         . "\n" . ($orderLabels[$type] ?? $orderLabels['payment']) . ' · ' . sprintf($orderLabels['amount'], number_format($amount))
-        . "\n" . sprintf($labels['waiting'], adminReceiptWait($receipt['received_at'], $labels, $now));
+        . "\n" . sprintf($labels['waiting'], adminReceiptWait($receipt['received_at'], $labels, $now))
+        . (empty($receipt['repeated_receipt']) ? '' : "\n" . $labels['repeatedPhoto']);
+}
+
+function adminReceiptBlocksStandaloneApproval(PDO $pdo, array $payment): bool
+{
+    $order = paymentOrder($payment['id_order']);
+    if ($order['invoice'] || $order['service']) {
+        return false;
+    }
+    $statement = $pdo->prepare("SELECT 1 FROM payment_report p
+        WHERE p.id_user = ? AND p.payment_Status NOT IN ('paid', 'Unpaid', 'expire', 'reject')
+        AND (EXISTS (SELECT 1 FROM invoice i WHERE i.id_payment = p.id_order)
+            OR EXISTS (SELECT 1 FROM service_other s WHERE s.id_payment = p.id_order)) LIMIT 1");
+    $statement->execute([$payment['id_user']]);
+    return (bool) $statement->fetchColumn();
+}
+
+function reportAdminPaymentApproval(array $payment, string $reviewer, ?string $reportChat, $topic, array $messages): void
+{
+    $customer = select('user', '*', 'id', $payment['id_user'], 'select') ?: [];
+    if (!isTelegramChatIdEmpty($reportChat)) {
+        telegram('sendmessage', [
+            'chat_id' => $reportChat,
+            'message_thread_id' => $topic,
+            'text' => sprintf($messages['Admin']['reportgroup']['paymentApproved'], $payment['Payment_Method'],
+                $reviewer, number_format($payment['price']), $payment['id_user'], $customer['username'] ?? '', $payment['id_order']),
+            'parse_mode' => 'HTML',
+        ]);
+    }
+    foreach (['Processing_value_one', 'Processing_value_tow', 'Processing_value_four'] as $field) {
+        update('user', $field, 'none', 'id', $payment['id_user']);
+    }
 }
 
 function adminReceiptQueueView(PDO $pdo, int $page, array $messages): array

@@ -46,7 +46,7 @@ This is the [OneLegChicken fork](https://github.com/OneLegChicken/mirzabot) of M
 
 - **DigiPay credit** uses a merchant QR code and manual receipt review. Admins can set the payment range, percentage fee, and instructions from the bot. Checkout shows the wallet contribution and remaining balance. The DigiPay fee and final total appear after the customer selects DigiPay. If the total falls outside the configured range, checkout explains the limit before selection.
 - **Receipt queue** shows the oldest pending card-to-card and DigiPay receipts first, with gateway, amount, order type, and waiting time. Admins can reopen newly submitted receipt photos and preview how many receipts a bulk rejection would affect. Rejected payments remain visible in order tracking.
-- **Payment safeguards** notify the owner when the DigiPay QR image changes. DigiPay approval requires the administrator to verify the transaction in the merchant account.
+- **Payment safeguards** notify the owner when the DigiPay QR image changes. To approve a DigiPay payment, the administrator enters the verified merchant transaction reference. Mirza accepts each reference for one payment and flags receipt photos already submitted for another order.
 - **Reports** keep archived purchases in the web dashboard’s historical sales totals and charts.
 
 ### NodeX

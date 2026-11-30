@@ -40,8 +40,10 @@ while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
     if ($Payment_report['payment_Status'] == "paid") {
         continue;
     }
-    $stmtPaid = $pdo->prepare("UPDATE payment_report SET payment_Status = 'paid', fulfillment_status = 'queued', delivery_updated_at = UNIX_TIMESTAMP(), dec_not_confirmed = ? WHERE id_order = ? AND payment_Status = 'waiting'");
-    $stmtPaid->execute([$textbotlang['common']['labels']['autoConfirmedByBot'], $Payment_report['id_order']]);
+    $stmtPaid = $pdo->prepare("UPDATE payment_report SET payment_Status = 'paid', fulfillment_status = 'queued',
+        delivery_updated_at = UNIX_TIMESTAMP(), dec_not_confirmed = ? WHERE id = ? AND payment_Status = 'waiting'
+        AND Payment_Method IN ('cart to cart', 'arze digital offline')");
+    $stmtPaid->execute([$textbotlang['common']['labels']['autoConfirmedByBot'], $Payment_report['id']]);
     clearSelectCache('payment_report');
     if ($stmtPaid->rowCount() === 0)
         continue;

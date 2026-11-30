@@ -252,6 +252,59 @@ if ($openReceiptQueue || $receiptQueuePage || $receiptQueueItem || $receiptBulkP
     }
     return;
 }
+if (($user['step'] ?? '') === 'review_digipay_reference' && $adminrulecheck['rule'] === 'administrator'
+    && $Chat_type === 'private' && $datain === '') {
+    require_once __DIR__ . '/admin_digipay.php';
+    $reviewer = (string) $from_id;
+    $labels = $textbotlang['Admin']['receiptQueue'];
+    $savedReview = (string) $user['Processing_value'];
+    $review = json_decode($savedReview, true);
+    $replyId = (int) ($update['message']['reply_to_message']['message_id'] ?? 0);
+    if ($text === '/cancel') {
+        clearDigiPayReview($pdo, $reviewer, $savedReview);
+        sendmessage($reviewer, $labels['referenceCancelled'], null, null);
+        return;
+    }
+    if ($replyId > 0 && $replyId === ($review['prompt'] ?? null)) {
+        $reference = normalizedDigiPayReference((string) $text);
+        if ($reference === null) {
+            sendmessage($reviewer, $labels['invalidReference'], null, null);
+            return;
+        }
+        try {
+            $result = claimVerifiedDigiPayPayment($pdo, $review['payment_id'], $review['receipt'], $reference, $reviewer);
+        } catch (Throwable $error) {
+            error_log('DigiPay verification failed for payment record ' . (int) $review['payment_id']);
+            sendmessage($reviewer, $labels['referenceSaveFailed'], null, null);
+            return;
+        }
+        if ($result['status'] === 'referenceStale' || $result['status'] === 'approved') {
+            clearDigiPayReview($pdo, $reviewer, $savedReview);
+        }
+        if ($result['status'] !== 'approved') {
+            $message = $result['status'] === 'reviewReceiptsFirst'
+                ? $textbotlang['Admin']['Payment']['reviewReceiptsFirst'] : $labels[$result['status']];
+            sendmessage($reviewer, $message, null, null);
+            return;
+        }
+
+        $payment = $result['payment'];
+        try {
+            $delivered = DirectPayment($payment['id_order']);
+        } catch (Throwable $error) {
+            error_log('Delivery could not start for verified DigiPay payment record ' . (int) $payment['id']);
+            $delivered = false;
+        }
+        $message = sprintf($labels['referenceApproved'], $reference);
+        if (!$delivered) {
+            $message .= "\n\n" . $textbotlang['Admin']['deliveryQueue']['approvalPending'];
+        } else {
+            reportAdminPaymentApproval($payment, $reviewer, $setting['Channel_Report'] ?? null, $paymentreports, $textbotlang);
+        }
+        sendmessage($reviewer, $message, null, null);
+        return;
+    }
+}
 $saveDigipayQr = static function (string $fileId) use ($pdo, $from_id, $adminnumber): void {
     $isRemoval = $fileId === '0';
     $timestamp = date('Y-m-d H:i:s');
@@ -1885,34 +1938,28 @@ elseif ($datain == "systemsms") {
         ));
         return;
     }
-    $isDigipay = $Payment_report['Payment_Method'] === 'DigiPay credit';
-    if ($approvalAction === 'digipay_verified' && !$isDigipay) {
-        return;
-    }
-    if ($isDigipay) {
+    if ($Payment_report['Payment_Method'] === 'DigiPay credit') {
+        $labels = $textbotlang['Admin']['receiptQueue'];
         if ($adminrulecheck['rule'] !== 'administrator' || $Payment_report['payment_Status'] !== 'waiting') {
             telegram('answerCallbackQuery', [
                 'callback_query_id' => $callback_query_id,
-                'text' => 'تأیید دیجی‌پی فقط برای پرداخت در انتظار بررسی و توسط مدیر ربات امکان‌پذیر است.',
+                'text' => $labels['referenceStale'],
                 'show_alert' => true,
             ]);
             return;
         }
-        if ($approvalAction === 'Confirm_pay') {
-            telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id]);
-            $grossAmount = (int) ($Payment_report['gross_amount'] ?? 0);
-            $payable = number_format($grossAmount > 0 ? $grossAmount : (int) $Payment_report['price']);
-            $reviewKeyboard = json_encode(['inline_keyboard' => [[
-                ['text' => 'در پنل پذیرنده بررسی کردم؛ تأیید نهایی', 'callback_data' => "digipay_verified_{$order_id}", 'style' => 'success'],
-            ]]], JSON_UNESCAPED_UNICODE);
-            $reviewText = "🔎 بررسی پرداخت دیجی‌پی\nسفارش: {$order_id}\nمبلغ نهایی: {$payable} تومان";
-            $reviewText .= "\n\nتراکنش موفق را در پنل پذیرندهٔ دیجی‌پی پیدا کنید. مبلغ و شناسهٔ تراکنش را تطبیق دهید و مطمئن شوید که قبلاً برای سفارش دیگری تأیید نشده است.";
-            sendmessage($from_id, $reviewText, $reviewKeyboard, null);
-            return;
+        require_once __DIR__ . '/admin_digipay.php';
+        telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id]);
+        try {
+            beginDigiPayReview($pdo, $Payment_report, (string) $from_id, $labels);
+        } catch (Throwable $error) {
+            error_log('Could not open DigiPay review for payment record ' . (int) $Payment_report['id']);
+            sendmessage($from_id, $labels['referenceSaveFailed'], null, null);
         }
-        if ($Chat_type !== 'private') {
-            return;
-        }
+        return;
+    }
+    if ($approvalAction === 'digipay_verified') {
+        return;
     }
     $Confirm_pay = json_encode([
         'inline_keyboard' => [
@@ -1924,14 +1971,10 @@ elseif ($datain == "systemsms") {
             ]
         ]
     ]);
-    $currentOrder = paymentOrder($order_id);
-    if (!$currentOrder['invoice'] && !$currentOrder['service']) {
-        $stmt = $pdo->prepare("SELECT COUNT(*) FROM payment_report p WHERE p.id_user = ? AND p.payment_Status NOT IN ('paid', 'Unpaid', 'expire', 'reject') AND (EXISTS (SELECT 1 FROM invoice i WHERE i.id_payment = p.id_order) OR EXISTS (SELECT 1 FROM service_other s WHERE s.id_payment = p.id_order))");
-        $stmt->execute([$Payment_report['id_user']]);
-        if ((int) $stmt->fetchColumn() > 0) {
-            sendmessage($from_id, $textbotlang['Admin']['Payment']['reviewReceiptsFirst'], null, 'HTML');
-            return;
-        }
+    require_once __DIR__ . '/admin_receipts.php';
+    if (adminReceiptBlocksStandaloneApproval($pdo, $Payment_report)) {
+        sendmessage($from_id, $textbotlang['Admin']['Payment']['reviewReceiptsFirst'], null, 'HTML');
+        return;
     }
     $format_price_cart = number_format($Payment_report['price']);
     $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
@@ -1946,9 +1989,7 @@ elseif ($datain == "systemsms") {
         Editmessagetext($from_id, $message_id, $textconfrom, $Confirm_pay);
         return;
     }
-    $claim = $isDigipay
-        ? $pdo->prepare("UPDATE payment_report SET payment_Status = 'paid', fulfillment_status = 'queued', delivery_updated_at = UNIX_TIMESTAMP() WHERE id_order = ? AND Payment_Method = 'DigiPay credit' AND payment_Status = 'waiting'")
-        : $pdo->prepare("UPDATE payment_report SET payment_Status = 'paid', fulfillment_status = 'queued', delivery_updated_at = UNIX_TIMESTAMP() WHERE id_order = ? AND payment_Status NOT IN ('paid', 'reject') AND COALESCE(Payment_Method, '') <> 'DigiPay credit'");
+    $claim = $pdo->prepare("UPDATE payment_report SET payment_Status = 'paid', fulfillment_status = 'queued', delivery_updated_at = UNIX_TIMESTAMP() WHERE id_order = ? AND payment_Status NOT IN ('paid', 'reject') AND COALESCE(Payment_Method, '') <> 'DigiPay credit'");
     $claim->execute([$order_id]);
     clearSelectCache('payment_report');
     if ($claim->rowCount() === 0) {
@@ -1962,31 +2003,11 @@ elseif ($datain == "systemsms") {
         Editmessagetext($from_id, $message_id, $textconfrom, $Confirm_pay);
         return;
     }
-    if ($isDigipay) {
-        telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id]);
-    }
     if (!DirectPayment($order_id)) {
         Editmessagetext($from_id, $message_id, $textbotlang['Admin']['deliveryQueue']['approvalPending'], null, 'HTML');
         return;
     }
-    if ($isDigipay) {
-        Editmessagetext($from_id, $message_id, '✅ پرداخت دیجی‌پی تأیید شد.', $Confirm_pay);
-    }
-    $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
-    $Payment_report['price'] = number_format($Payment_report['price']);
-    $text_report = sprintf($textbotlang['Admin']['reportgroup']['paymentApproved'], $Payment_report['Payment_Method'], $from_id, $Payment_report['price'], $Payment_report['id_user'], $Balance_id['username'], $order_id);
-    if (strlen($setting['Channel_Report']) > 0) {
-        telegram('sendmessage', [
-            'chat_id' => $setting['Channel_Report'],
-            'message_thread_id' => $paymentreports,
-            'text' => $text_report,
-            'parse_mode' => "HTML"
-        ]);
-    }
-    update("payment_report", "payment_Status", "paid", "id_order", $Payment_report['id_order']);
-    update("user", "Processing_value_one", "none", "id", $Balance_id['id']);
-    update("user", "Processing_value_tow", "none", "id", $Balance_id['id']);
-    update("user", "Processing_value_four", "none", "id", $Balance_id['id']);
+    reportAdminPaymentApproval($Payment_report, (string) $from_id, $setting['Channel_Report'] ?? null, $paymentreports, $textbotlang);
 } elseif (preg_match('/reject_pay_(\w+)/', $datain, $datagetr) && ($adminrulecheck['rule'] == "administrator" || $adminrulecheck['rule'] == "Seller")) {
     $id_order = $datagetr[1];
     $Payment_report = select("payment_report", "*", "id_order", $id_order, "select");

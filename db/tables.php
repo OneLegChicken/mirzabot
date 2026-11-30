@@ -10,6 +10,8 @@ return [
     'product',
     'invoice',
     'payment_report',
+    'payment_receipt_photo',
+    'digipay_verified_transaction',
     'discount',
     'giftcodeconsumed',
     'discountsell',
