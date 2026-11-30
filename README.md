@@ -17,6 +17,7 @@
 - [Features](#️-features)
 - [Installation](#-installation)
 - [Command Line](#-command-line)
+- [Encrypted Backups](#encrypted-backups)
 - [Languages](#-languages)
 - [Contributors](#-contributors)
 
@@ -197,6 +198,51 @@ mirza update --channel release
 
 ---
 
+
+## Encrypted Backups
+
+Mirza sends only encrypted `.age` backup files to Telegram. This applies to scheduled database and agent backups in the report chat and manual backups from **[6] Backup database**. Until encryption is configured, scheduled delivery is skipped and a manual SQL backup stays under `/root` with owner-only permissions.
+
+### Set up a key once for your hosts
+
+Install [age](https://age-encryption.org/) on your computer and generate a dedicated key.
+
+```bash
+age-keygen -o mirza-backup.key
+age-keygen -y mirza-backup.key > backup-recipients.txt
+```
+
+In Windows PowerShell, write the recipient file using `age-keygen -y mirza-backup.key | Set-Content -Encoding ascii backup-recipients.txt`.
+
+Keep a secure copy of `mirza-backup.key` outside Telegram and off your hosts during normal operation. Copy the same public `backup-recipients.txt` to each host. Backups from those hosts can all be opened with your existing private key.
+
+On Ubuntu, install the recipient file for both scheduled and manual backups.
+
+```bash
+sudo apt install age
+sudo install -d -m 0755 /etc/mirzabot
+sudo install -m 0644 backup-recipients.txt /etc/mirzabot/backup-recipients.txt
+```
+
+On shared hosting, scheduled backups require `age` on the cron user's PATH and PHP `exec`. Keep the recipient file outside `public_html` and point Mirza to it in the hosting account's `config.php`.
+
+```php
+define('MIRZA_BACKUP_RECIPIENT_FILE', '/home/your-account/backup-recipients.txt');
+```
+
+### Move and restore a backup
+
+Transfer the `.sql.age` file as-is between machines or store it encrypted. Choose a backup from a source you trust, and test the restore on a separate database before overwriting a live database.
+
+- **Keep the private key on your computer.** Decrypt locally, then import `restore.sql` using cPanel/phpMyAdmin or Mirza's **[9] Import database**. Transfer the decrypted SQL over a private channel and remove temporary copies when you finish.
+
+  ```bash
+  age --decrypt --identity mirza-backup.key --output restore.sql mirza_backup_example.sql.age
+  ```
+
+- **Restore on a trusted VPS.** Copy the encrypted backup and make the key file available temporarily in a private directory. In **[9] Import database**, select the `.sql.age` file and enter the key file's path. Mirza decrypts and verifies the full file before importing, then removes its temporary SQL file. Remove your temporary copy of the key afterward.
+
+Agent archives use the same private key. Decrypt them to their original `.zip` or `.tar.gz` format. Keep the key that matches each backup if you rotate keys. Earlier Telegram backups keep their original format.
 
 ## 🌍 Languages
 
