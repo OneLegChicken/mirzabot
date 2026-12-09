@@ -8,7 +8,7 @@ return [
         subscription_token CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL,
         id_user varchar(200) NULL,
         username varchar(300) NULL,
-        Service_location varchar(300) NULL,
+        Service_location varchar(200) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL,
         time_sell VARCHAR(200) NULL,
         name_product varchar(200) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL,
         price_product varchar(200) NULL,

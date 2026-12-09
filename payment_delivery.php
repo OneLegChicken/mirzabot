@@ -329,16 +329,17 @@ function settlePaymentDelivery(PDO $pdo, array $payment, string $outcome, $panel
     }
 }
 
-function creditManualPaymentOnce(PDO $pdo, array $payment, int $amount): bool
+function creditManualPaymentOnce(PDO $pdo, array $payment, int $amount, string $audit): bool
 {
     if ($amount <= 0) {
         return false;
     }
     $pdo->beginTransaction();
     try {
-        $stmt = $pdo->prepare("UPDATE payment_report SET payment_Status = 'paid', fulfillment_status = 'wallet_credited', delivery_updated_at = ?
+        $stmt = $pdo->prepare("UPDATE payment_report SET payment_Status = 'paid', fulfillment_status = 'wallet_credited',
+            delivery_updated_at = ?, price = ?, dec_not_confirmed = CONCAT_WS(?, NULLIF(dec_not_confirmed, ''), ?)
             WHERE id = ? AND payment_Status = 'waiting' AND COALESCE(Payment_Method, '') <> 'DigiPay credit'");
-        $stmt->execute([time(), $payment['id']]);
+        $stmt->execute([time(), $amount, "\n", $audit, $payment['id']]);
         if ($stmt->rowCount() !== 1) {
             return false;
         }
