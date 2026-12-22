@@ -35,8 +35,12 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.5'
-          extensions: curl, pdo_mysql, mbstring, zip, gd, fileinfo, iconv, bcmath
+          extensions: curl, pdo_sqlite, pdo_mysql, mbstring, zip, gd, fileinfo, iconv, bcmath
           tools: composer
+
+      - name: Check NodeX and DigiPay
+        if: ${{ hashFiles('.github/tests/regression.php') != '' }}
+        run: php .github/tests/regression.php
 
       - name: Install dependencies
         run: composer install --no-dev --no-interaction --no-progress --optimize-autoloader --classmap-authoritative
@@ -95,6 +99,11 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$FILE" "$FILE.sha256" --clobber
           else
+            NOTES=".github/releases/$TAG.md"
+            if [[ ! -f "$NOTES" ]]; then
+              NOTES=$(mktemp)
+              echo "For shared hosting, download $FILE with Composer dependencies and the browser installer." > "$NOTES"
+            fi
             gh release create "$TAG" "$FILE" "$FILE.sha256" --verify-tag --title "Mirza Bot $TAG" \
-              --notes "For cPanel and other shared hosts, download $FILE. It includes Composer dependencies and the browser installer. Follow the shared-host installation steps in the repository README."
+              --notes-file "$NOTES"
           fi

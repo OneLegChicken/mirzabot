@@ -141,11 +141,11 @@ The full manual is at **[mirzabot.com/docs](https://mirzabot.com/docs/)**: 61 pa
 
 ### Shared hosting and cPanel
 
-Download the **0.9.5 hosting bundle** from GitHub Releases. It includes Composer dependencies and a browser installer, so you can set it up through cPanel without SSH or Composer. [Download `mirzabot-host-0.9.5.zip`](https://github.com/OneLegChicken/mirzabot/releases/download/0.9.5/mirzabot-host-0.9.5.zip) · [Release and SHA-256 checksum](https://github.com/OneLegChicken/mirzabot/releases/tag/0.9.5)
+Download the **0.9.6 hosting bundle** from GitHub Releases. It includes Composer dependencies and a browser installer, so you can set it up through cPanel without SSH or Composer. [Download `mirzabot-host-0.9.6.zip`](https://github.com/OneLegChicken/mirzabot/releases/download/0.9.6/mirzabot-host-0.9.6.zip) · [Release and SHA-256 checksum](https://github.com/OneLegChicken/mirzabot/releases/tag/0.9.6)
 
 1. Create a dedicated subdomain such as `bot.example.com` with an empty document root and a working HTTPS certificate. Select **PHP 8.5.4 or later in the 8.5 series**, or **PHP 8.4.27 or later in the 8.4 series**, for that subdomain. The installer checks the PHP extensions and `.htaccess` support. Keep your website in its existing document root. [cPanel MultiPHP Manager](https://docs.cpanel.net/cpanel/software/multiphp-manager-for-cpanel/)
 2. Use **Database Wizard** to create a MySQL or MariaDB database and a user with privileges on that database. Keep the full names including any cPanel prefixes. [cPanel Database Wizard](https://docs.cpanel.net/cpanel/databases/database-wizard/)
-3. Upload the `mirzabot-host-0.9.5.zip` release asset through **File Manager**. Extract it into the bot subdomain’s document root so `index.php`, `.htaccess`, `install/`, and `vendor/` are directly in that directory. Remove the uploaded ZIP after extraction. [cPanel File Manager](https://docs.cpanel.net/cpanel/files/file-manager/)
+3. Upload the `mirzabot-host-0.9.6.zip` release asset through **File Manager**. Extract it into the bot subdomain’s document root so `index.php`, `.htaccess`, `install/`, and `vendor/` are directly in that directory. Remove the uploaded ZIP after extraction. [cPanel File Manager](https://docs.cpanel.net/cpanel/files/file-manager/)
 4. Open `https://bot.example.com/install/`. Complete the checks, then enter the database details, BotFather token, and numeric Telegram admin ID. The wizard creates the tables and registers the Telegram webhook.
 5. If the wizard shows a **Cron Jobs** step, add the commands it displays in cPanel. Use the PHP CLI option with the host’s compatible PHP binary when available. Finish setup and remove the temporary cron test entry if you created one. [cPanel Cron Jobs](https://docs.cpanel.net/cpanel/advanced/cron-jobs/)
 6. Send `/start` to your bot. Open `https://bot.example.com/panel/` for the web admin panel.
@@ -210,7 +210,7 @@ The menu items can also run directly, which is handy for scripts.
 | `-h`, `--help` | Show help |
 
 ```bash
-mirza install --version 0.9.5
+mirza install --version 0.9.6
 mirza update --channel release
 ```
 
@@ -283,3 +283,11 @@ Mirza Bot is released under the [GNU AGPL v3](LICENSE), with the additional term
 📖 [Documentation](https://mirzabot.com/docs/) 
 
 </div>
+
+## NodeX and DigiPay regression tests
+
+Run `php .github/tests/regression.php` from the repository root with PHP 8.3 or 8.5, mbstring and PDO SQLite. Use a source checkout because the hosting ZIP excludes development files.
+
+The suite runs offline with test settings and an in-memory database. It checks NodeX aliases, subscription links, service IDs and statuses, plus DigiPay checkout, translations and receipt approval. Live provisioning, Telegram delivery and MySQL locking need separate integration tests.
+
+[GitHub Actions](https://github.com/OneLegChicken/mirzabot/actions/workflows/regression.yml) runs syntax checks and the suite on pull requests into main and pushes to main. Use **Run workflow** to repeat the checks manually.
