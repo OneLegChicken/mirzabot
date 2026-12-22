@@ -2,7 +2,7 @@ name: NodeX and DigiPay regression tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'hardening/**']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -17,10 +17,10 @@ jobs:
       matrix:
         php: ['8.3', '8.5']
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: shivammathur/setup-php@v2
+      - uses: shivammathur/setup-php@5f1304b0609e3fa262f44beac993bd4bafd5ce26 # v2
         with:
           php-version: ${{ matrix.php }}
           extensions: mbstring, pdo_sqlite

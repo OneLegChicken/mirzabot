@@ -18,3 +18,17 @@ graphify-out
 docs
 /lang/override/
 /deploy.sh
+
+# Local credentials, dumps and installer state
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.sql.gz
+*.bak
+*.log
+/auth.json
+/install/.installed

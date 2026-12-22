@@ -39,3 +39,8 @@ Options -Indexes
         Deny from all
     </IfModule>
 </FilesMatch>
+
+# Keep server settings and local backups out of HTTP responses.
+<FilesMatch "(?i)^(?:config[.]php|auth[.]json|[.]env(?:[.].*)?|[.]user[.]ini|.*[.](?:bak|pem|key|p12|pfx|sql[.]gz)|.*~)$">
+    Require all denied
+</FilesMatch>

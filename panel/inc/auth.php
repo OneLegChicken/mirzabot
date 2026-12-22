@@ -33,16 +33,18 @@ function csrf_token(): string
     return $_SESSION['csrf'];
 }
 
-function csrf_check_value(string $token): bool
+function csrf_check_value(mixed $token): bool
 {
-    return hash_equals($_SESSION['csrf'] ?? '', $token);
+    $expected = $_SESSION['csrf'] ?? null;
+    return is_string($expected) && $expected !== '' && is_string($token)
+        && hash_equals($expected, $token);
 }
 
 function csrf_check_post(): void
 {
     global $textbotlang;
     $token = $_POST['_csrf'] ?? '';
-    if (!hash_equals($_SESSION['csrf'] ?? '', $token)) {
+    if (!csrf_check_value($token)) {
         http_response_code(403);
         die($textbotlang['panel']['configInvalidRequest']);
     }
@@ -52,7 +54,7 @@ function csrf_check_get(): void
 {
     global $textbotlang;
     $token = $_GET['_csrf'] ?? '';
-    if (!hash_equals($_SESSION['csrf'] ?? '', $token)) {
+    if (!csrf_check_value($token)) {
         http_response_code(403);
         die($textbotlang['panel']['configInvalidRequest']);
     }

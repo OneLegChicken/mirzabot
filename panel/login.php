@@ -10,8 +10,8 @@ if (!empty($_SESSION['admin_user'])) {
 
 $error = '';
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-  $username = trim($_POST['username'] ?? '');
-  $password = $_POST['password'] ?? '';
+  $username = is_string($_POST['username'] ?? null) ? trim($_POST['username']) : '';
+  $password = is_string($_POST['password'] ?? null) ? $_POST['password'] : '';
   $ip = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
 
   if (!csrf_check_value($_POST['_csrf'] ?? '')) {
@@ -44,7 +44,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         update("admin", "password", $hash, "username", $username);
       }
       clear_login_rate($ip);
-      session_regenerate_id(true);
+      if (!session_regenerate_id(true)) {
+        http_response_code(503);
+        exit;
+      }
+      unset($_SESSION['csrf']);
       $_SESSION['admin_user'] = $admin['username'];
       $_SESSION['login_time'] = time();
       flash('success', $textbotlang['panel']['loginWelcomeBack'] . $admin['username']);

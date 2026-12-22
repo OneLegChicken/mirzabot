@@ -26,13 +26,13 @@ jobs:
           echo "name=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: refs/tags/${{ steps.tag.outputs.name }}
           persist-credentials: false
 
       - name: Setup PHP
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@5f1304b0609e3fa262f44beac993bd4bafd5ce26 # v2
         with:
           php-version: '8.5'
           extensions: curl, pdo_sqlite, pdo_mysql, mbstring, zip, gd, fileinfo, iconv, bcmath
@@ -42,8 +42,13 @@ jobs:
         if: ${{ hashFiles('.github/tests/regression.php') != '' }}
         run: php .github/tests/regression.php
 
+      - name: Check deployment defaults and locked dependencies
+        run: |
+          if [ -f .github/tests/security.php ]; then php .github/tests/security.php; fi
+          composer --no-plugins --no-scripts audit --locked
+
       - name: Install dependencies
-        run: composer install --no-dev --no-interaction --no-progress --optimize-autoloader --classmap-authoritative
+        run: composer install --no-plugins --no-scripts --no-dev --no-interaction --no-progress --optimize-autoloader --classmap-authoritative
 
       - name: Build bundle
         id: bundle

@@ -7,3 +7,5 @@ Options -Indexes
         Deny from all
     </IfModule>
 </FilesMatch>
+
+Require all denied
