@@ -299,3 +299,11 @@ Open [DigiPay to NodeX](https://github.com/OneLegChicken/mirzabot/actions/workfl
 The build downloads PHP and MySQL images. During the test, both containers share a loopback-only network. No production config, API keys, host database or Telegram connection is required. MySQL stores synthetic data in memory and the runner removes the containers on exit.
 
 The scenario seeds unpaid orders, links invoices, checks terms and cancellation, submits and replaces receipt photos, verifies administrator approval, and delivers a subscription using the real NodeX HTTP client. It checks repeat delivery, link rotation rollback and removal. A local HTTP server simulates NodeX and an in-memory inbox captures messages. This exercises the application functions directly. Telegram webhook routing, QR scanning and live merchant settlement are outside the test.
+
+### Security checks
+
+[Security checks](https://github.com/OneLegChicken/mirzabot/actions/workflows/security.yml) runs on main pushes, pull requests into main, weekly and on demand. It checks Composer advisories, scans the current source snapshot with Gitleaks, and exercises session handling, webhook credentials and installer defaults. Dependabot proposes Composer and GitHub Actions updates for review.
+
+Run `php .github/tests/security.php` in a clean source checkout and `python3 .github/tests/panel_session.py` with PHP CLI and PDO SQLite on PATH. The login test uses a temporary local site and a randomly generated administrator password. Keep the tracked config.php template unconfigured. Apply credentials only to the installed copy. Set MIRZA_TOKEN in your local shell before using the example curl commands, and keep it out of source control.
+
+Serve the panel and installer over HTTPS. The Apache access rules require .htaccess support. On other servers, configure equivalent restrictions for internal files, local credentials, backups and repository metadata. Keep application logs outside the document root.

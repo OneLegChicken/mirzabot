@@ -21,7 +21,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   } elseif (!check_login_rate($ip)) {
 
     $error = $textbotlang['panel']['loginTooManyAttempts'];
-    error_log("Login rate limit hit for IP: $ip username: $username");
+    error_log("Panel login rate limit reached");
   } else {
 
     $admin = select("admin", "*", "username", $username, "select");
@@ -39,7 +39,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($isCorrect && $admin && $admin['rule'] === 'administrator') {
 
-      if (!str_starts_with($admin['password'], '$2')) {
+      if (!$storedIsHash) {
         $hash = password_hash($password, PASSWORD_BCRYPT, ['cost' => 12]);
         update("admin", "password", $hash, "username", $username);
       }
@@ -56,7 +56,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       exit;
     } else {
       $error = $textbotlang['panel']['loginWrongCredentials'];
-      error_log("Failed login for username: $username from IP: $ip");
+      error_log("Panel authentication failed");
     }
   }
 }
@@ -98,7 +98,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
           <div class="field">
             <label for="username"><?= $textbotlang['panel']['loginFooter'] ?></label>
             <input type="text" id="username" name="username" class="input" placeholder="admin"
-              value="<?= htmlspecialchars($_POST['username'] ?? '') ?>" autocomplete="username" required autofocus
+              value="<?= htmlspecialchars($username ?? '') ?>" autocomplete="username" required autofocus
               maxlength="100">
           </div>
           <div class="field">

@@ -22,9 +22,11 @@ jobs:
       - uses: shivammathur/setup-php@5f1304b0609e3fa262f44beac993bd4bafd5ce26 # v2
         with:
           php-version: '8.3'
+          extensions: pdo_sqlite, mbstring
           tools: composer:v2
           coverage: none
       - run: php .github/tests/security.php
+      - run: python3 .github/tests/panel_session.py
       - run: composer --no-plugins --no-scripts validate --no-check-publish
       - run: composer --no-plugins --no-scripts audit --locked
   secrets:
@@ -43,4 +45,7 @@ jobs:
           tar xzf scanner.tgz gitleaks
           mkdir source
           git -C "$GITHUB_WORKSPACE" archive HEAD | tar xf - -C source
-          ./gitleaks dir --redact=100 --no-banner source
+          ./gitleaks dir --redact=100 --no-banner --report-path report.json source || {
+            jq -r '.[] | [.RuleID, .File, .StartLine] | @tsv' report.json
+            exit 1
+          }

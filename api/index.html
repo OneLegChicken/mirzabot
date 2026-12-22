@@ -928,7 +928,7 @@
                             <button class="copy" type="button">کپی</button>
                         </div>
                         <pre data-lang="shell" data-src="curl -X GET &quot;{BASE}/users&quot; \
-  -H &quot;Token: YOUR_TOKEN&quot; \
+  -H &quot;Token: $MIRZA_TOKEN&quot; \
   -H &quot;Content-Type: application/json&quot; \
   -d '{&quot;actions&quot;:&quot;users&quot;,&quot;limit&quot;:20,&quot;page&quot;:1}'"></pre>
                     </div>
@@ -1897,7 +1897,7 @@
                 : `<div class="card"><h3>فراخوانی نمونه</h3>` +
                 snippet("curl", "shell",
                     `curl -X ${g.ops[0].method} "{BASE}${g.path}" \\\n` +
-                    `  -H "Token: YOUR_TOKEN" \\\n` +
+                    `  -H "Token: $MIRZA_TOKEN" \\\n` +
                     `  -H "Content-Type: application/json" \\\n` +
                     `  -d '${JSON.stringify(g.ops[0].body)}'`) +
                 `</div>`;
