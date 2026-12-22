@@ -1,0 +1,28 @@
+services:
+  db:
+    image: mysql:8.4
+    network_mode: none
+    tmpfs:
+      - /var/lib/mysql
+    environment:
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+      MYSQL_DATABASE: mirza_fixture
+      MYSQL_USER: fixture
+      MYSQL_PASSWORD: fixture_only
+    healthcheck:
+      test: ["CMD", "mysql", "-h127.0.0.1", "-ufixture", "-pfixture_only", "mirza_fixture", "-e", "SELECT 1"]
+      interval: 2s
+      timeout: 3s
+      retries: 45
+  test:
+    build:
+      context: ../..
+      dockerfile: .github/integration/Dockerfile
+    network_mode: service:db
+    depends_on:
+      db:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
