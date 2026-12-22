@@ -52,8 +52,10 @@ for ($i = 1; $i <= 3; $i++) {
     $order = bin2hex(random_bytes(10));
     $pdo->prepare("INSERT INTO payment_report (id,id_user,id_order,price,fee_amount,gross_amount,Payment_Method,payment_Status)
         VALUES (?,101,?,20001,?,?,'DigiPay credit','Unpaid')")->execute([$i,$order,$quote['fee'],$quote['gross']]);
-    $pdo->prepare("INSERT INTO invoice VALUES (?,?,101,'unpaid','demo','local','Sample',20001,NULL,2,1,?)")
-        ->execute([$i,$order,newNodeXSubscriptionToken($panel)]);
+    $pdo->prepare("INSERT INTO invoice VALUES (?,NULL,101,'unpaid','demo','local','Sample',20001,NULL,2,1,?)")
+        ->execute([$i,newNodeXSubscriptionToken($panel)]);
+    verify(linkPaymentToOrder($order, ['id' => 101, 'step' => 'get_step_payment_buy',
+        'Processing_value_one' => $i]), "checkout linked to invoice $i");
 }
 $p = payment(1);
 [$terms, $buttons] = digipayTermsView($p, $textbotlang['users']['checkout']);
@@ -83,6 +85,14 @@ $url = nodeXSubscriptionUrl($invoice);
 verify(str_contains($messages[101][0], $url) && str_contains($messages[101][0], 'fixture://one'), 'buyer receives link and configs');
 verify(!DirectPayment($p['id_order'], retry:true) && file_get_contents('/tmp/creates') === 'x'
     && (int)row('SELECT Balance FROM user WHERE id=101')['Balance'] === 0, 'exactly one subscription and no wallet credit');
+// The second order requests an existing username. The panel returns HTTP 409.
+verify(saveCustomerPaymentReceipt($pdo,payment(2),'101',null,'new','pic3'), 'fresh receipt after duplicate');
+verify(claimVerifiedDigiPayPayment($pdo,2,review(2),'TEST-2','202')['status'] === 'approved', 'second order approved');
+$second = payment(2)['id_order'];
+verify(!DirectPayment($second) && payment(2)['fulfillment_status'] === 'review'
+    && payment(2)['delivery_reason'] === 'panel_outcome', 'conflicting creation goes to review');
+verify(!DirectPayment($second, retry:true) && file_get_contents('/tmp/creates') === 'xx'
+    && row('SELECT Status FROM invoice WHERE id_invoice=2')['Status'] !== 'active', 'no automatic duplicate provisioning');
 $service = $ManagePanel->DataUser('local','demo',$invoice);
 verify($service['status'] === 'active' && $service['subscription_url'] === $url && $service['data_limit'] === 2147483648, 'read subscription');
 touch('/tmp/revoke-failure');

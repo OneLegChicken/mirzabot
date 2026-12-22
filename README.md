@@ -291,3 +291,11 @@ Run `php .github/tests/regression.php` from the repository root with PHP 8.3 or 
 The suite runs offline with test settings and an in-memory database. It checks NodeX aliases, subscription links, service IDs and statuses, plus DigiPay checkout, translations and receipt approval. Live provisioning, Telegram delivery and MySQL locking need separate integration tests.
 
 [GitHub Actions](https://github.com/OneLegChicken/mirzabot/actions/workflows/regression.yml) runs syntax checks and the suite on pull requests into main and pushes to main. Use **Run workflow** to repeat the checks manually.
+
+### Isolated purchase integration test
+
+Open [DigiPay to NodeX](https://github.com/OneLegChicken/mirzabot/actions/workflows/integration.yml) and choose **Run workflow**. The same test runs on pull requests into main and pushes to main. For a local run, start Docker with Linux containers and Compose v2, then run `bash .github/integration/run.sh` from the repository root in Bash or WSL.
+
+The build downloads PHP and MySQL images. During the test, both containers share a loopback-only network. No production config, API keys, host database or Telegram connection is required. MySQL stores synthetic data in memory and the runner removes the containers on exit.
+
+The scenario seeds unpaid orders, links invoices, checks terms and cancellation, submits and replaces receipt photos, verifies administrator approval, and delivers a subscription using the real NodeX HTTP client. It checks repeat delivery, link rotation rollback and removal. A local HTTP server simulates NodeX and an in-memory inbox captures messages. This exercises the application functions directly. Telegram webhook routing, QR scanning and live merchant settlement are outside the test.
