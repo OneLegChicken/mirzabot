@@ -19,6 +19,7 @@ class PanelRegistry
         'guard' => 'NodeX',
         // Keep existing installations that stored the previous panel key working.
         'solidlayer' => 'NodeX',
+        'ovira' => 'Ovira',
     ];
 
     private static $instances = [];

@@ -22,6 +22,7 @@
 - [Encrypted Backups](#encrypted-backups)
 - [Languages](#-languages)
 - [Contributors](#-contributors)
+- [License](#-license)
 
 ---
 
@@ -88,6 +89,7 @@ The full manual is at **[mirzabot.com/docs](https://mirzabot.com/docs/)**: 61 pa
 | WG-Mate | MikroTik |
 | IBSng | Mirza Agent |
 | Manual sale | NodeX (OneLegChicken fork) |
+| Ovira | |
 
 ---
 
@@ -103,7 +105,6 @@ The full manual is at **[mirzabot.com/docs](https://mirzabot.com/docs/)**: 61 pa
 | Aqayepardakht | Online gateway |
 | IranPay | Online gateway |
 | NOWPayments | Crypto |
-| Plisio | Crypto |
 | CubePay | Crypto |
 | Offline crypto | Manual (admin approval) |
 | Telegram Stars | Telegram |
@@ -261,6 +262,19 @@ The bot and the web panel are fully translated into:
 <a href="https://github.com/OneLegChicken/mirzabot/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=OneLegChicken/mirzabot" alt="Contributors"/>
 </a>
+
+---
+
+## 📄 License
+
+Copyright (C) 2025 [MirzaBot](https://github.com/mahdiMGF2/mirzabot) and contributors.
+
+Mirza Bot is released under the [GNU AGPL v3](LICENSE), with the additional terms in [NOTICE](NOTICE):
+
+- Keep the `NOTICE` file and the attribution to **MirzaBot** in the web panel footer and the bot's about message.
+- Do not present this project, or a renamed copy of it, as your own original work.
+- Do not use the MirzaBot name to sell copies of this project or services based on it.
+- If you run a modified version, mark it as modified and offer its source code to its users.
 
 ---
 

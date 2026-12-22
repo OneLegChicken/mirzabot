@@ -117,11 +117,8 @@ $user = select("user", "*", "id", $from_id, "select");
 $user['Balance'] = json_decode(file_get_contents("data/$from_id/$from_id.json"), true)['Balance'];
 $usernameinvoice = select("invoice", "username", null, null, "FETCH_COLUMN");
 $buyreport = config_get('topic', "buyreport");
-$reportnight = config_get('topic', "reportnight");
 $reporttest = config_get('topic', "reporttest");
 $errorreport = config_get('topic', "errorreport");
-$porsantreport = config_get('topic', "porsantreport");
-$reportcron = config_get('topic', "reportcron");
 $otherservice = config_get('topic', "otherservice");
 
 $paymentreports = config_get('topic', "paymentreport");
@@ -200,7 +197,6 @@ if ($text == "/start") {
     $stmt->bindParam(':id_user', $from_id);
     $stmt->bindParam(':apibot', $ApiToken);
     $stmt->execute();
-    $invoices = $stmt->fetch(PDO::FETCH_ASSOC);
     if ($stmt->rowCount() == 0) {
         sendmessage($from_id, "⛔️ شما هیچ سرویسی فعالی ندارید", null, 'html');
         return;
@@ -975,7 +971,6 @@ if ($text == $text_bot_var['btn_keyboard']['buy'] && $setting['active_step_note'
         if (isset($productlist[$product['code_product']])) {
             $product['price_product'] = $productlist[$product['code_product']];
         }
-        $pricevalue = $product['price_product'];
         $datafactor = array(
             "Volume_constraint" => $product['Volume_constraint'],
             "name_product" => $product['name_product'],
@@ -1061,7 +1056,6 @@ if ($text == $text_bot_var['btn_keyboard']['buy'] && $setting['active_step_note'
     $Status = "unpaid";
     $stmt->execute([$from_id, $randomString, $username_ac, $date, $marzban_list_get['name_panel'], $datafactor['name_product'], $datafactor['price_product'], $datafactor['Volume_constraint'], $datafactor['Service_time'], $Status, $ApiToken, $userdate['note'], $notifctions, newNodeXSubscriptionToken($marzban_list_get)]);
     if ($datafactor['price_product'] > $user['Balance'] && intval($datafactor['price_product']) != 0) {
-        $marzbandirectpay = config_get('shop', "statusdirectpabuy");
         $Balance_prim = $datafactor['price_product'] - $user['Balance'];
         if ($Balance_prim <= 1)
             $Balance_prim = 0;
@@ -1245,7 +1239,6 @@ if ($text == $text_bot_var['btn_keyboard']['buy'] && $setting['active_step_note'
             config_set('setting', "numbercount", $value);
         }
     }
-    $balanceformatsell = number_format(select("user", "Balance", "id", $from_id, "select")['Balance'], 0);
     $stmt = $pdo->prepare("SELECT * FROM invoice WHERE name_product != 'سرویس تست'  AND id_user = :id_user");
     $stmt->bindParam(':id_user', $from_id);
     $stmt->execute();
@@ -1819,7 +1812,6 @@ $output
         }
     }
     if ($datafactor['price_product'] > $user['Balance'] && intval($datafactor['price_product']) != 0) {
-        $marzbandirectpay = config_get('shop', "statusdirectpabuy");
         $Balance_prim = $datafactor['price_product'] - $user['Balance'];
         if ($Balance_prim <= 1)
             $Balance_prim = 0;
@@ -1882,7 +1874,6 @@ $output
         $resultper = ($datafactor['price_productMain'] * $userbotbalance['pricediscount']) / 100;
         $datafactor['price_productMain'] = $datafactor['price_productMain'] - $resultper;
     }
-    $Balancebot = $userbotbalance['Balance'] - $datafactor['price_productMain'];
     $stmt = $pdo->prepare("UPDATE user SET Balance = Balance - :price WHERE id = :id");
     $stmt->execute([':price' => $datafactor['price_productMain'], ':id' => $userbotbalance['id']]);
     $keyboardextendfnished = json_encode([
@@ -1939,7 +1930,6 @@ $output
     if (!$nameloc) {
         return;
     }
-    $marzban_list_get = select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select");
     $DataUserOut = $ManagePanel->DataUser($nameloc['Service_location'], $nameloc['username']);
     if ($DataUserOut['status'] == "Unsuccessful") {
         sendmessage($from_id, $textbotlang['users']['status']['error'], null, 'html');

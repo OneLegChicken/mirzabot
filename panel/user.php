@@ -352,12 +352,12 @@ include __DIR__ . '/inc/layout_head.php';
                                     'low balance by admin' => $textbotlang['panel']['userMethodAdminDeduct'],
                                     'zarinpal' => $textbotlang['panel']['userMethodZarinpal'],
                                     'aqayepardakht' => $textbotlang['panel']['userMethodAqayePardakht'],
-                                    'plisio' => 'Plisio',
                                     'nowpayment' => 'NowPayment',
                                     'Star Telegram' => $textbotlang['panel']['userMethodTelegramStar'],
                                     'Currency Rial 1' => $textbotlang['panel']['userMethodRial1'],
                                     'Currency Rial tow' => $textbotlang['panel']['userMethodRial2'],
                                     'Currency Rial 3' => $textbotlang['panel']['userMethodRial3'],
+                                    'AbanGateway' => $textbotlang['keyboard']['iranPay4Label'],
                                     'arze digital offline' => $textbotlang['panel']['userMethodCrypto'],
                                 ];
                                 $payStatusMap = [
