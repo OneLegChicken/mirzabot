@@ -268,40 +268,8 @@ include __DIR__ . '/inc/layout_head.php';
 
 <?php elseif ($tab === 'backups'):
     require_once __DIR__ . '/../backup_support.php';
-    $recipient = configuredBackupRecipient();
+    require __DIR__ . '/inc/backup_view.php';
     ?>
-    <div class="card fade-up">
-        <div class="card-head">
-            <div>
-                <div class="card-title"><?= htmlspecialchars($backupLabels['title']) ?></div>
-                <div class="card-subtitle"><?= htmlspecialchars($backupLabels['description']) ?></div>
-            </div>
-        </div>
-        <form method="POST" class="card-body" style="display:grid;gap:14px">
-            <input type="hidden" name="_csrf" value="<?= htmlspecialchars(csrf_token()) ?>">
-            <input type="hidden" name="action" value="save_backup_recipient">
-            <?php if ($recipient !== ''): ?>
-                <p><?= htmlspecialchars($backupLabels['rotation']) ?></p>
-            <?php endif; ?>
-            <div>
-                <button type="button" id="generate-backup-key" class="btn btn-ghost"
-                    data-success="<?= htmlspecialchars($backupLabels['downloaded']) ?>"
-                    data-error="<?= htmlspecialchars($backupLabels['browserError']) ?>">
-                    <?= htmlspecialchars($backupLabels['generate']) ?>
-                </button>
-                <p id="backup-key-status" role="status"></p>
-            </div>
-            <label for="backup-recipient"><?= htmlspecialchars($backupLabels['publicKey']) ?></label>
-            <input type="text" id="backup-recipient" class="input" name="recipient" dir="ltr" required maxlength="62"
-                placeholder="age1…" autocomplete="off" spellcheck="false" value="<?= htmlspecialchars($recipient) ?>">
-            <label>
-                <input type="checkbox" name="saved_key" value="1" required>
-                <?= htmlspecialchars($backupLabels['confirm']) ?>
-            </label>
-            <div><button type="submit" class="btn btn-primary"><?= htmlspecialchars($backupLabels['save']) ?></button></div>
-        </form>
-    </div>
-    <script type="module" src="js/backup-settings.js"></script>
 
 <?php elseif ($tab === 'system'): ?>
 

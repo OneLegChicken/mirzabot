@@ -43,6 +43,16 @@ function backupEncryptionRecipient(): array
     return is_file($file) && is_readable($file) ? ['--recipients-file', $file] : [];
 }
 
+// Status is advisory. A failure to persist it must never block the backup.
+function recordBackupDelivery(string $state): void
+{
+    try {
+        config_set('backup', 'delivery', ['state' => $state, 'time' => time()]);
+    } catch (Throwable $e) {
+        error_log('Mirza backup: could not record delivery status.');
+    }
+}
+
 function backupOutsideWebRoot(string $path): bool
 {
     foreach ([__DIR__, $_SERVER['DOCUMENT_ROOT'] ?? ''] as $root) {

@@ -202,13 +202,19 @@ function backupSendEncrypted(string $source, array $recipient, array $message, s
 $reportbackup = config_get('topic', "backupfile");
 $setting = config_all('setting');
 if (isTelegramChatIdEmpty($setting['Channel_Report'] ?? '')) {
+    recordBackupDelivery('missingChat');
     return;
 }
 
 $backupRecipient = backupEncryptionRecipient();
 if ($backupRecipient === []) {
+    recordBackupDelivery('missingKey');
     throw new RuntimeException('Mirza backup: save a recovery recipient in the web panel under Settings → Backups.');
 }
+$delivery = 'failed';
+register_shutdown_function(static function () use (&$delivery) {
+    recordBackupDelivery($delivery);
+});
 $backupWorkDir = backupPrivateWorkDir();
 
 $backupTarget = ['chat_id' => $setting['Channel_Report'], 'message_thread_id' => $reportbackup];
@@ -253,6 +259,8 @@ try {
 
     if (!$isDumped || !backupSendEncrypted($backupFile, $backupRecipient, $backupTarget + ['caption' => $textbotlang['Admin']['report']['backupCaption']], $ageBinary)) {
         $backupFailed = true;
+    } else {
+        $delivery = $backupFailed ? 'partial' : 'delivered';
     }
 } finally {
     foreach (glob($backupWorkDir . '/*') ?: [] as $backupArtifact) {

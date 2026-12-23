@@ -255,11 +255,14 @@ Mirza sends only encrypted `.age` backup files to Telegram. This applies to sche
 
 1. Sign in as the bot owner and open **Web Panel → Settings → Backups**.
 2. Choose **Generate and download recovery key**. Your browser downloads `mirza-backup.key` directly to your computer.
-3. Confirm that you saved the key and choose **Save backup settings**. Mirza keeps the public key in the database and prepares [age](https://age-encryption.org/) automatically when a backup or restore needs it. Scheduled backups continue using the configured Telegram report chat.
+3. Select the downloaded file again. The browser checks that it matches this download locally. The check resets on reload. For a key you already have, use `age-keygen -y mirza-backup.key` locally and paste only the public key.
+4. Confirm that you saved the key and choose **Save backup settings**. Mirza keeps the public key in the database and prepares [age](https://age-encryption.org/) automatically when a backup or restore needs it. Scheduled backups continue using the configured Telegram report chat.
 
 To use the same recovery key on another VPS or cPanel host, copy the `age1…` public key from the first panel to the second one. You can also find it in the downloaded file's `# public key:` line. Keep a secure copy of the private key on your computer. An existing native age public key can be entered in the same form.
 
 The VPS installer uses the system package manager to install `age` automatically for manual backups and restores. Scheduled backups can use the installed program or a verified download on Linux x86-64 and ARM64. Shared hosting must allow the PHP cron job to run executables and make the HTTPS download when needed. Existing recipient files remain supported.
+
+The latest scheduled run shows its completion time in UTC and whether Telegram accepted delivery. It is historical and can predate a key change. If no result appears, check the cron schedule and report chat. After each key change, keep the old key and test the next database backup with the new key.
 
 ### Move and restore a backup
 

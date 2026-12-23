@@ -65,6 +65,20 @@ def exercise(port, password):
     assert status == 200 and 'class="metric-switch"' in overview and 'user.php?id=99' in overview
     series = json.loads(visit("index.php?ajax=1&range=week")[2])
     assert len(series) == 4 and len(series[0]["points"]) == 7 and series[0]["total"] == "25,000"
+    backups = "settings.php?tab=backups&lang=en"
+    status, _, page = visit(backups)
+    assert status == 200 and 'id="verify-key"' in page and 'age --decrypt' in page
+    assert 'No run recorded' in page
+    assert 'id="verify-key"' not in page.split('id="backup-form"', 1)[1].split('</form>', 1)[0]
+    for state, expected in [("failed", "Database backup failed"), ("partial", "Some agent backups failed"),
+                            ("delivered", "Delivered to Telegram"), ("invalid", "No run recorded")]:
+        with closing(sqlite3.connect(work / "fixture.db")) as db, db:
+            db.execute("DELETE FROM config WHERE scope='backup' AND name='delivery'")
+            db.execute("INSERT INTO config VALUES ('backup','delivery',?)",
+                       (json.dumps({"state": state, "time": 1700000000}),))
+        page = visit(backups)[2]
+        assert expected in page and (("2023-11-14 22:13:20 UTC" in page) == (state != "invalid"))
+    assert visit(backups, {"action": "save_backup_recipient", "recipient": "invalid"})[0] == 403
     directory = "users.php?q=sky&sort=rich&status=active"
     listing = visit(directory)[2]
     assert 'class="customer-control"' in listing and 'user.php?id=99&amp;q=sky' in listing
@@ -166,6 +180,7 @@ def exercise(port, password):
     for route in [access, audit, "settings.php?tab=backups", "settings.php?tab=system",
                   "users.php", "product.php", "bottext.php", "user_action.php", "index.php"]:
         assert visit(route)[0] == 403, route
+    assert action("save_backup_recipient", recipient="invalid") == 403
     assert action("permissions", admin_id="2") == 403
 
     def grant(grants, target="2", secret=updated):
@@ -217,7 +232,7 @@ def exercise(port, password):
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
     shutil.copytree(root / "panel", work / "panel")
-    for name in ["lang/fa.php", "lang/en.php", "lang/ru.php", "lang/zh.php", "legal.php", "function.php", "payment_delivery.php", "telegram_webhook.php"]:
+    for name in ["lang/fa.php", "lang/en.php", "lang/ru.php", "lang/zh.php", "legal.php", "backup_support.php", "function.php", "payment_delivery.php", "telegram_webhook.php"]:
         (work / name).parent.mkdir(exist_ok=True, parents=True)
         shutil.copyfile(root / name, work / name)
     (work / "vendor").mkdir()
