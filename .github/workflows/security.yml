@@ -27,8 +27,22 @@ jobs:
           coverage: none
       - run: php .github/tests/security.php
       - run: python3 .github/tests/panel_session.py
+  dependency-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@5f1304b0609e3fa262f44beac993bd4bafd5ce26 # v2
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+          coverage: none
       - run: composer --no-plugins --no-scripts validate --no-check-publish
-      - run: composer --no-plugins --no-scripts audit --locked
+      - name: Audit locked dependencies
+        if: ${{ !cancelled() }}
+        run: composer --no-plugins --no-scripts audit --locked
   secrets:
     runs-on: ubuntu-latest
     timeout-minutes: 10

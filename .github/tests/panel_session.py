@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
     for name in ["panel/login.php", "panel/logout.php", "panel/inc/auth.php", "panel/inc/config.php",
                  "panel/inc/icons.php", "panel/inc/helpers.php", "panel/inc/db.php", "panel/inc/lang_menu.php",
-                 "lang/fa.php", "function.php", "payment_delivery.php", "telegram_webhook.php"]:
+                 "lang/fa.php", "legal.php", "function.php", "payment_delivery.php", "telegram_webhook.php"]:
         (work / name).parent.mkdir(exist_ok=True, parents=True)
         shutil.copyfile(root / name, work / name)
     (work / "vendor").mkdir()
