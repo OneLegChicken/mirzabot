@@ -43,4 +43,23 @@ foreach (mirza_install_config_values() as $name => $value) {
 foreach (['.htaccess', 'panel/inc/.htaccess', 'install/state/.htaccess', 'storage/.htaccess'] as $file) {
     expectControl(str_contains(file_get_contents($file), 'Require all denied'), "Missing access controls in $file");
 }
+require_once 'panel/inc/db.php';
+$pdo = new PDO('sqlite::memory:');
+$adminnumber = '1';
+$pdo->exec('CREATE TABLE admin (id_admin TEXT PRIMARY KEY)');
+$pdo->exec("INSERT INTO admin VALUES ('1'), ('2')");
+expectControl(!panelRemoveAdmin($pdo, '1', '2'), 'Owner protected');
+expectControl(panelRemoveAdmin($pdo, '2', '1'), 'Removal before panel initialization');
+panelSchema($pdo);
+panelAccessSchema($pdo);
+$pdo->exec("INSERT INTO admin VALUES ('2')");
+$pdo->exec("INSERT INTO panel_permissions VALUES ('2','records,credit')");
+$pdo->exec("INSERT INTO panel_sessions VALUES ('fixture','2',1,1,'')");
+$pdo->exec("INSERT INTO panel_factors VALUES ('2','fixture','fixture',1)");
+expectControl(panelRemoveAdmin($pdo, '2', '1'), 'Remove delegated administrator');
+$pdo->exec("INSERT INTO admin VALUES ('2')");
+expectControl(!panelGrants('2') && !panelFactor($pdo, '2'), 'No stale access after re-adding admin');
+expectControl(db_count($pdo, 'SELECT COUNT(*) FROM panel_sessions') === 0, 'No stale sessions');
+expectControl(db_count($pdo, "SELECT COUNT(*) FROM panel_audit WHERE event_name='admin.remove'") === 1,
+    'Preserve removal audit event');
 echo "Session, webhook and deployment checks passed\n";

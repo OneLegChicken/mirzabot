@@ -4,7 +4,8 @@ require_once __DIR__ . '/inc/icons.php';
 session_start();
 
 if (!empty($_SESSION['admin_user'])) {
-  header('Location: index.php');
+  require_auth('self');
+  header('Location: ' . panelHome());
   exit;
 }
 
@@ -52,15 +53,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       } else {
         clear_login_rate($ip);
         panelStart($pdo, $admin, $factor);
+        panelAudit('login');
+        db_query($pdo, 'DELETE FROM panel_audit WHERE occurred < ?', [time() - 90 * 86400]);
+        if ($hadFactor && !$factor) panelAudit('2fa.recovery');
         if ($hadFactor && !$factor) flash('error', $securityText['reset']);
         flash('success', $textbotlang['panel']['loginWelcomeBack'] . $admin['username']);
-        header('Location: index.php');
+        header('Location: ' . panelHome());
         exit;
       }
     } else {
       $error = $textbotlang['panel']['loginWrongCredentials'];
       error_log("Panel authentication failed");
     }
+    panelAudit('login', 'failed', '', '', (string) ($admin['id_admin'] ?? ''));
   }
 }
 ?>

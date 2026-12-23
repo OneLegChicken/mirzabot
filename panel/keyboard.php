@@ -1,7 +1,7 @@
 <?php
 require_once __DIR__ . '/inc/config.php';
 require_once __DIR__ . '/inc/icons.php';
-require_auth();
+require_auth('content');
 setcookie('XSRF-TOKEN', csrf_token(), [
     'path' => '/',
     'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
@@ -38,6 +38,7 @@ if ($method == "POST" && is_array($keyboard)) {
     }
     $keyboardmain = ['keyboard' => $keyboard];
     config_set('setting', "keyboardmain", json_encode($keyboardmain));
+    panelAudit('bot.keyboard');
     echo json_encode(['ok' => true]);
     exit;
 } else {
@@ -46,6 +47,7 @@ if ($method == "POST" && is_array($keyboard)) {
     if ($action === "reaset") {
         csrf_check_get();
         config_set('setting', "keyboardmain", $keyboardmain);
+        panelAudit('bot.keyboard_reset');
         header('Location: keyboard.php');
         exit;
     }

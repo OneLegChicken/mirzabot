@@ -1,7 +1,7 @@
 <?php
 require_once __DIR__ . '/inc/config.php';
 require_once __DIR__ . '/inc/icons.php';
-require_auth();
+require_auth('records');
 
 $search = trim($_GET['q'] ?? '');
 $status = $_GET['status'] ?? '';
@@ -185,7 +185,8 @@ include __DIR__ . '/inc/layout_head.php';
                                         title="<?= htmlspecialchars($textbotlang['panel']['usersViewBtn']) ?>">
                                         <?= icon('eye', 14) ?>
                                     </a>
-                                    <?php if ($isBlocked): ?>
+                                    <?php if (panelCan('moderate')): ?>
+<?php if ($isBlocked): ?>
                                         <a href="user_action.php?action=unblock&id=<?= (int) $u['id'] ?>&_csrf=<?= csrf_token() ?>&back=users.php"
                                             class="btn btn-ok btn-sm btn-icon" title="<?= htmlspecialchars($textbotlang['panel']['usersUnblockBtn']) ?>"
                                             data-confirm="<?= htmlspecialchars(sprintf($textbotlang['panel']['usersConfirmUnblockUser'], $name, $u['id'])) ?>">
@@ -198,6 +199,7 @@ include __DIR__ . '/inc/layout_head.php';
                                             <?= icon('block', 13) ?>
                                         </a>
                                     <?php endif; ?>
+<?php endif; ?>
                                 </div>
                             </td>
                         </tr>

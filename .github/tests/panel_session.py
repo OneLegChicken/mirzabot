@@ -35,7 +35,7 @@ def exercise(port, password):
         nonlocal cookie
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
         connection.request("POST" if form else "GET", "/panel/" + path,
-                           urlencode(form) if form else None,
+                           urlencode(form, doseq=True) if form else None,
                            {"Cookie": cookie, "Content-Type": "application/x-www-form-urlencoded"})
         response = connection.getresponse()
         for header in response.headers.get_all("Set-Cookie", []):
@@ -99,6 +99,10 @@ def exercise(port, password):
     code = otp(key)
     active = login(code)
     login(code, expected=200)
+    cookie = active
+    assert action("permissions", admin_id="2", **{"grants[]": "records"}) == 302
+    with closing(sqlite3.connect(work / "fixture.db")) as db:
+        assert not db.execute("SELECT 1 FROM panel_permissions").fetchone()
     login(recovery)
     assert 'value="start"' in visit(settings)[2]
     cookie = active
@@ -131,6 +135,56 @@ def exercise(port, password):
     login(expected=200)
     form["password"] = updated
     login()
+    owner_cookie = cookie
+    access = "settings.php?tab=permissions"
+    audit = "settings.php?tab=audit"
+    assert 'value="credit"' in visit(access)[2]
+    assert visit(audit)[0] == 200
+    form.update(username="staff", password=password)
+    staff_cookie = login()
+    assert visit(settings)[0] == 200
+    for route in [access, audit, "settings.php?tab=backups", "settings.php?tab=system",
+                  "users.php", "product.php", "bottext.php", "user_action.php", "index.php"]:
+        assert visit(route)[0] == 403, route
+    assert action("permissions", admin_id="2") == 403
+
+    def grant(grants, target="2", secret=updated):
+        nonlocal cookie
+        cookie = owner_cookie
+        data = {"action": "permissions", "current_password": secret, "admin_id": target,
+                "_csrf": visit("protected.php")[2], "grants[]": grants}
+        response = visit(access, data)
+        return response[0]
+
+    assert grant(["owner"]) == 400
+    assert grant(["records"], target="1") == 403
+    assert grant(["records"], secret="wrong") == 302
+    cookie = staff_cookie
+    assert visit("index.php")[0] == 403
+    assert grant(["records"]) == 302
+    cookie = staff_cookie
+    assert visit(settings)[0] == 302
+    login()
+    def credit():
+        return visit("user.php?id=99", {"action": "add_balance", "amount": "1500",
+                                         "_csrf": visit("protected.php")[2]})[0]
+    assert credit() == 403
+    assert grant(["records", "credit"]) == 302
+    login()
+    assert credit() == 302
+    assert visit(audit)[0] == 403
+    assert grant([]) == 302
+    assert "customer.credit" in visit(audit + "&actor=2&result=success")[2]
+    assert "customer.credit" not in visit(audit + "&actor=1")[2]
+    with closing(sqlite3.connect(work / "fixture.db")) as db:
+        assert db.execute("SELECT Balance FROM user WHERE id=99").fetchone()[0] == 1500
+        events = db.execute("SELECT * FROM panel_audit").fetchall()
+        assert not db.execute("SELECT 1 FROM panel_permissions").fetchone()
+        assert not db.execute("SELECT 1 FROM panel_sessions WHERE owner_id='2'").fetchone()
+        assert all(value not in repr(events) for value in [password, updated, key, recovery, owner_cookie])
+        assert {"login", "logout", "permissions.change", "access.credit", "2fa.enable",
+                "2fa.recovery", "session.revoke", "password.change"} <= {row[3] for row in events}
+    print("Delegated access, owner isolation, revocation and audit filtering passed")
     print("Headers, revocation, expiry, 2FA and recovery passed")
     print("Admin session lifecycle passed")
 
@@ -150,13 +204,15 @@ $first = !file_exists(__DIR__ . '/fixture.db');
 $pdo = new PDO('sqlite:' . __DIR__ . '/fixture.db');
 if ($first) {
 $pdo->exec('CREATE TABLE admin (id_admin INT, username TEXT, password TEXT, rule TEXT);
- CREATE TABLE user (id INT, lang TEXT); CREATE TABLE config (scope TEXT, name TEXT, value TEXT)');
+ CREATE TABLE user (id INT, lang TEXT, Balance INT); INSERT INTO user VALUES (99, NULL, 0); CREATE TABLE config (scope TEXT, name TEXT, value TEXT)');
+$pdo->prepare("INSERT INTO admin VALUES (2,'staff',?,'administrator')")
+    ->execute([password_hash(getenv('FIXTURE_PASSWORD'), PASSWORD_BCRYPT, ["cost"=>4])]);
 $pdo->prepare("INSERT INTO admin VALUES (1,'fixture',?,'administrator')")
     ->execute([password_hash(getenv('FIXTURE_PASSWORD'), PASSWORD_BCRYPT, ["cost"=>4])]);
 }
 """)
     (work / "panel/protected.php").write_text(
-        "<?php require 'inc/config.php'; require_auth(); echo csrf_token();")
+        "<?php require 'inc/config.php'; require_auth('self'); echo csrf_token();")
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]

@@ -1,7 +1,7 @@
 <?php
 require_once __DIR__ . '/inc/config.php';
 require_once __DIR__ . '/inc/icons.php';
-require_auth();
+require_auth('records');
 
 $id = (int) ($_GET['id'] ?? 0);
 if (!$id) {
@@ -21,17 +21,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
 
     if ($action === 'add_balance') {
+        panelRequire('credit');
         $amount = (int) ($_POST['amount'] ?? 0);
         if ($amount >= 1000) {
-            db_query($pdo, "UPDATE user SET Balance = Balance + ? WHERE id = ?", [$amount, $id]);
+            $pdo->beginTransaction();
+            try {
+                db_query($pdo, "UPDATE user SET Balance = Balance + ? WHERE id = ?", [$amount, $id]);
+                panelAudit('customer.credit', 'success', (string) $id, '+' . $amount);
+                $pdo->commit();
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) $pdo->rollBack();
+                throw $e;
+            }
             flash('success', number_format($amount) . $textbotlang['panel']['userBalanceAddedSuffix']);
         } else {
             flash('error', $textbotlang['panel']['userMinAmountToman']);
         }
     } elseif ($action === 'set_role') {
+        panelRequire('groups');
         $newRole = $_POST['new_role'] ?? 'f';
         if (in_array($newRole, ['f', 'n', 'n2', 'all'], true)) {
             update("user", "agent", $newRole, "id", $id);
+            panelAudit('customer.group', 'success', (string) $id, $newRole);
             flash('success', $textbotlang['panel']['userGroupChangedPrefix'] . user_role_label($newRole) . $textbotlang['panel']['userGroupChangedSuffix']);
         }
     }
@@ -217,19 +228,25 @@ include __DIR__ . '/inc/layout_head.php';
             </div>
         </div>
 
+        <?php if (panelCan('credit') || panelCan('groups') || panelCan('moderate')): ?>
         <div class="card fade-up d1">
             <div class="card-head">
                 <div class="card-title"><?= $textbotlang['panel']['userNoServiceForUser'] ?></div>
             </div>
             <div style="padding:12px;display:flex;flex-direction:column;gap:6px">
+                <?php if (panelCan('credit')): ?>
                 <button class="btn btn-primary btn-sm" style="justify-content:center" onclick="openModal('addModal')">
                     <?= icon('plus', 13) ?> <?= $textbotlang['panel']['userColAmount'] ?>
                 </button>
+                <?php endif; ?>
+                <?php if (panelCan('groups')): ?>
                 <button class="btn btn-ghost btn-sm" style="justify-content:center" onclick="openModal('roleModal')">
                     <?= icon('users', 13) ?> <?= $textbotlang['panel']['userColMethod'] ?>
                 </button>
+                <?php endif; ?>
                 <div style="height:1px;background:var(--bd);margin:2px 0"></div>
-                <?php if ($isBlocked): ?>
+                <?php if (panelCan('moderate')): ?>
+<?php if ($isBlocked): ?>
                     <a href="user_action.php?action=unblock&id=<?= $id ?>&_csrf=<?= csrf_token() ?>&back=user.php"
                         class="btn btn-ok btn-sm" style="justify-content:center" data-confirm="<?= htmlspecialchars($textbotlang['panel']['userConfirmUnblockUser']) ?>">
                         <?= icon('check', 13) ?> <?= $textbotlang['panel']['userColDate'] ?>
@@ -240,9 +257,11 @@ include __DIR__ . '/inc/layout_head.php';
                         <?= icon('block', 13) ?> <?= $textbotlang['panel']['userNoTransactionForUser'] ?>
                     </a>
                 <?php endif; ?>
+<?php endif; ?>
             </div>
         </div>
 
+        <?php endif; ?>
     </div>
 
     <div class="u-main-col" style="display:flex;flex-direction:column;gap:16px">
@@ -450,6 +469,7 @@ include __DIR__ . '/inc/layout_head.php';
     </div>
 </div>
 
+<?php if (panelCan('credit')): ?>
 <div class="modal-veil" id="addModal">
     <div class="modal">
         <div class="modal-head">
@@ -474,6 +494,8 @@ include __DIR__ . '/inc/layout_head.php';
     </div>
 </div>
 
+<?php endif; ?>
+<?php if (panelCan('groups')): ?>
 <div class="modal-veil" id="roleModal">
     <div class="modal">
         <div class="modal-head">
@@ -505,6 +527,7 @@ include __DIR__ . '/inc/layout_head.php';
     </div>
 </div>
 
+<?php endif; ?>
 <script src="js/profile.js?v=<?= filemtime(__DIR__ . '/js/profile.js') ?>"></script>
 
 <?php include __DIR__ . '/inc/layout_foot.php'; ?>

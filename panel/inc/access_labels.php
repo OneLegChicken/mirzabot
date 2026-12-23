@@ -1,0 +1,26 @@
+<?php
+$accessText = [
+    'permissions' => ['Permissions', 'مجوزها', 'Права доступа', '权限'],
+    'audit' => ['Audit log', 'گزارش فعالیت', 'Журнал аудита', '审计日志'],
+    'denied' => ['Access denied', 'دسترسی ندارید', 'Доступ запрещён', '无访问权限'],
+    'records' => ['View dashboard, customers, services, invoices and payments', 'مشاهده داشبورد، کاربران، سرویس‌ها، فاکتورها و پرداخت‌ها', 'Обзор, клиенты, услуги, счета и платежи', '查看仪表盘、客户、服务、账单及付款'],
+    'moderate' => ['Block and unblock customers', 'مسدودسازی و رفع مسدودی کاربران', 'Блокировать и разблокировать клиентов', '封禁及解封客户'],
+    'credit' => ['Credit customer balances', 'افزایش موجودی کاربران', 'Пополнять баланс клиентов', '增加客户余额'],
+    'groups' => ['Change customer and reseller groups', 'تغییر گروه کاربران و نمایندگان', 'Менять группы клиентов и реселлеров', '更改客户和代理组'],
+    'catalog' => ['Manage products and categories', 'مدیریت محصولات و دسته‌ها', 'Управлять товарами и категориями', '管理商品和分类'],
+    'content' => ['Edit bot text and keyboard', 'ویرایش متن و صفحه‌کلید ربات', 'Менять тексты и клавиатуру бота', '编辑机器人文本与键盘'],
+    'requires' => ['Blocking, credit and group changes require record access.', 'مسدودسازی، افزایش موجودی و تغییر گروه به مجوز مشاهده اطلاعات نیاز دارند.', 'Блокировка, пополнение и смена группы требуют доступа к данным.', '封禁、充值和更改组需要查看记录权限。'],
+    'scope' => ['Web panel only. Saving signs the selected administrator out. Clear all boxes to allow personal settings only.', 'فقط پنل وب. ذخیره تغییرات نشست‌های مدیر انتخابی را می‌بندد. برای دسترسی فقط به تنظیمات شخصی همه گزینه‌ها را بردارید.', 'Только веб-панель. Сохранение завершает сеансы администратора. Без отметок доступны лишь личные настройки.', '仅适用于网页面板。保存后该管理员将退出。取消所有选项将仅保留个人设置。'],
+    'empty' => ['No other administrators', 'مدیر دیگری وجود ندارد', 'Других администраторов нет', '没有其他管理员'],
+    'save' => ['Save permissions', 'ذخیره مجوزها', 'Сохранить права', '保存权限'],
+    'saved' => ['Permissions updated and sessions revoked.', 'مجوزها ذخیره و نشست‌ها بسته شدند.', 'Права изменены, сеансы завершены.', '权限已更新，会话已注销。'],
+    'actor' => ['Admin ID', 'شناسه مدیر', 'ID администратора', '管理员 ID'],
+    'event' => ['Event', 'رویداد', 'Событие', '事件'],
+    'subject' => ['Target ID', 'شناسه هدف', 'ID объекта', '对象 ID'],
+    'result' => ['Result', 'نتیجه', 'Результат', '结果'],
+    'filter' => ['Filter', 'فیلتر', 'Фильтр', '筛选'],
+    'older' => ['Older', 'قدیمی‌تر', 'Старее', '更早'],
+    'newer' => ['Newer', 'جدیدتر', 'Новее', '更新'],
+    'none' => ['No matching events', 'رویدادی یافت نشد', 'Событий нет', '没有匹配的事件'],
+];
+$accessText = array_map(static fn($labels) => $labels[$localeIndex], $accessText);

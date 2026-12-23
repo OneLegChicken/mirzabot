@@ -23,6 +23,16 @@ For independent encryption of authenticator secrets, set `MIRZA_PANEL_2FA_KEY` i
 
 Settings → Security lists active sessions and lets you revoke one or all others. Sessions expire after 30 minutes idle or 12 hours total, or earlier if the host removes session data. Changing your password or 2FA signs out all panel sessions. These controls apply to the web panel only.
 
+### Panel permissions and audit log
+
+**Upgrade notice.** The configured owner (the administrator matching `$adminnumber`) retains full panel access. All other existing and new administrators initially have only their own appearance and security settings. Check the owner ID before upgrading. The first panel use creates `panel_permissions` and `panel_audit`. Allow database table creation for this upgrade.
+
+The owner can open **Settings → Permissions** to grant individual administrators access to records, customer blocking, balance credits, customer groups, the catalog or bot content. Record access includes customer details, invoices, services, payments and dashboard totals. Blocking, credits and group changes also require record access. System information, backups, audit history and delegation are owner-only. Confirm changes with your password and a fresh authenticator code if enabled. Saving revokes that administrator’s current sessions. Clear all boxes to withdraw delegated access.
+
+These grants govern only the web panel. They do not change Telegram roles, API access or the eligibility requirement of an existing administrator account. Removing an administrator through the bot also clears that administrator’s panel grants, sessions and enrolled factor.
+
+**Settings → Audit log** lists events in UTC. Filter by exact admin ID, target ID, event or result (for example `customer.credit` and `success`). The log covers login attempts, sign-outs, security changes, permission denials, delegation, customer changes, catalog edits, bot content updates and backup recipient changes. Entries can include IP addresses, IDs, credited amounts and changed permissions. Passwords, session cookies, recovery codes and form bodies are excluded. The viewer shows the last 90 days. Older rows are pruned on successful panel login. Restrict database and backup access. This database log is not tamper-proof and does not track general bot activity.
+
 ## 📚 Contents
 
 - [Overview](#-overview)

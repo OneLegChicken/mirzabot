@@ -1,19 +1,18 @@
 <?php
 require_once __DIR__ . '/inc/config.php';
 require_once __DIR__ . '/inc/icons.php';
-require_auth();
+require_auth('self');
 require __DIR__ . '/inc/security_actions.php';
 
-$sessionAdmin = db_fetch($pdo, 'SELECT id_admin FROM admin WHERE id_admin = ?', [$owner]);
-$configuredOwner = (string) $adminnumber;
-$canManageBackups = $configuredOwner !== '' && (string) ($sessionAdmin['id_admin'] ?? '') === $configuredOwner;
+$tab = $_GET['tab'] ?? 'appearance';
+if (in_array($tab, ['permissions', 'audit', 'system', 'backups'], true)) panelRequire('owner');
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'permissions') {
+    panelSavePermissions();
+}
 $backupLabels = $textbotlang['panel']['backupSettings'];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_backup_recipient') {
-    if (!$canManageBackups) {
-        http_response_code(403);
-        exit;
-    }
+    panelRequire('owner');
     $token = $_POST['_csrf'] ?? '';
     if (!is_string($token) || $token === '' || !csrf_check_value($token)) {
         http_response_code(403);
@@ -25,6 +24,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_
         flash('error', $backupLabels['invalid']);
     } else {
         config_set('backup', 'age_recipient', $recipient);
+        panelAudit('backup.recipient');
         flash('success', $backupLabels['saved']);
     }
     header('Location: settings.php?tab=backups');
@@ -46,6 +46,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'chang
     $valid = $storedIsHash ? password_verify($cur, $storedPassword) : hash_equals($storedPassword, $cur);
 
     if (!$valid) {
+        panelAudit('password.change', 'denied');
         flash('error', $textbotlang['panel']['settingsCurrentPasswordWrong']);
     } elseif ($new !== $confirm) {
         flash('error', $textbotlang['panel']['settingsNewPasswordMismatch']);
@@ -54,15 +55,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'chang
     } else {
         db_query($pdo, 'UPDATE admin SET password=? WHERE id_admin=?',
             [password_hash($new, PASSWORD_BCRYPT, ['cost' => 12]), $owner]);
+        panelAudit('password.change');
         panelSignOutAll($pdo, $owner);
     }
     header('Location: settings.php?tab=security');
-    exit;
-}
-
-$tab = $_GET['tab'] ?? 'appearance';
-if ($tab === 'backups' && !$canManageBackups) {
-    http_response_code(403);
     exit;
 }
 
@@ -81,9 +77,12 @@ $themes = [
 $tabs = [
     'appearance' => ['icon' => 'settings', 'label' => $textbotlang['panel']['settingsTabAppearance']],
     'security' => ['icon' => 'block', 'label' => $textbotlang['panel']['settingsTabSecurity']],
-    'system' => ['icon' => 'dashboard', 'label' => $textbotlang['panel']['settingsTabSystem']],
+
 ];
-if ($canManageBackups) {
+if (panelOwner()) {
+    $tabs['permissions'] = ['icon' => 'users', 'label' => $accessText['permissions']];
+    $tabs['audit'] = ['icon' => 'dashboard', 'label' => $accessText['audit']];
+    $tabs['system'] = ['icon' => 'dashboard', 'label' => $textbotlang['panel']['settingsTabSystem']];
     $tabs['backups'] = ['icon' => 'settings', 'label' => $backupLabels['title']];
 }
 
@@ -182,6 +181,9 @@ include __DIR__ . '/inc/layout_head.php';
             </button>
         </div>
     </div>
+
+<?php elseif ($tab === 'permissions' || $tab === 'audit'): ?>
+    <?php include __DIR__ . '/inc/access_view.php'; ?>
 
 <?php elseif ($tab === 'security'): ?>
     <?php include __DIR__ . '/inc/security_view.php'; ?>

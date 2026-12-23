@@ -89,58 +89,80 @@ $initials = mb_strtoupper(mb_substr($currentUser, 0, 1, 'UTF-8'), 'UTF-8');
             <?= $textbotlang['panel']['layoutNavPayments'] ?></span></div>
       </div>
       <nav class="sidebar-nav">
+        <?php if (panelCan('records')): ?>
         <div class="nav-section">
           <div class="nav-heading"><?= $textbotlang['panel']['layoutNavKeyboard'] ?></div>
+          <?php if (panelCan('records')): ?>
           <a href="index.php" class="nav-item <?= $activeNav === 'dashboard' ? 'active' : '' ?>"
             title="<?= $textbotlang['panel']['layoutPageTitleDashboard'] ?>">
             <span class="nav-icon"><?= icon('dashboard') ?></span><span
               class="nav-label"><?= $textbotlang['panel']['layoutNavSettings'] ?></span>
           </a>
+          <?php endif; ?>
         </div>
+        <?php endif; ?>
+        <?php if (panelCan('records') || panelCan('catalog') || panelCan('content')): ?>
         <div class="nav-section">
           <div class="nav-heading"><?= $textbotlang['panel']['layoutNavLogout'] ?></div>
+          <?php if (panelCan('records')): ?>
           <a href="users.php" class="nav-item <?= $activeNav === 'users' ? 'active' : '' ?>"
             title="<?= $textbotlang['panel']['layoutPageTitleUsers'] ?>">
             <span class="nav-icon"><?= icon('users') ?></span><span
               class="nav-label"><?= $textbotlang['panel']['layoutMenuSectionMain'] ?></span>
           </a>
+          <?php endif; ?>
+          <?php if (panelCan('records')): ?>
           <a href="invoice.php" class="nav-item <?= $activeNav === 'invoice' ? 'active' : '' ?>"
             title="<?= $textbotlang['panel']['layoutPageTitleInvoice'] ?>">
             <span class="nav-icon"><?= icon('invoice') ?></span><span
               class="nav-label"><?= $textbotlang['panel']['layoutMenuSectionManagement'] ?></span>
           </a>
+          <?php endif; ?>
+          <?php if (panelCan('records')): ?>
           <a href="service.php" class="nav-item <?= $activeNav === 'service' ? 'active' : '' ?>"
             title="<?= $textbotlang['panel']['layoutPageTitleService'] ?>">
             <span class="nav-icon"><?= icon('server') ?></span><span
               class="nav-label"><?= $textbotlang['panel']['layoutMenuSectionFinancial'] ?></span>
           </a>
+          <?php endif; ?>
+          <?php if (panelCan('catalog')): ?>
           <a href="product.php" class="nav-item <?= $activeNav === 'product' ? 'active' : '' ?>"
             title="<?= $textbotlang['panel']['layoutPageTitleProduct'] ?>">
             <span class="nav-icon"><?= icon('package') ?></span><span
               class="nav-label"><?= $textbotlang['panel']['layoutMenuSectionSystem'] ?></span>
           </a>
+          <?php endif; ?>
+          <?php if (panelCan('catalog')): ?>
           <a href="category.php" class="nav-item <?= $activeNav === 'category' ? 'active' : '' ?>"
             title="<?= $textbotlang['panel']['categoryPageTitle'] ?>">
             <span class="nav-icon"><?= icon('folder') ?></span><span
               class="nav-label"><?= $textbotlang['panel']['categoryPageTitle'] ?></span>
           </a>
+          <?php endif; ?>
+          <?php if (panelCan('records')): ?>
           <a href="payment.php" class="nav-item <?= $activeNav === 'payment' ? 'active' : '' ?>"
             title="<?= $textbotlang['panel']['layoutPageTitlePayment'] ?>">
             <span class="nav-icon"><?= icon('card') ?></span><span
               class="nav-label"><?= $textbotlang['panel']['layoutSearchBoxPlaceholder'] ?></span>
           </a>
+          <?php endif; ?>
+          <?php if (panelCan('content')): ?>
           <a href="keyboard.php" class="nav-item <?= $activeNav === 'keyboard' ? 'active' : '' ?>"
             title="<?= $textbotlang['panel']['layoutPageTitleKeyboard'] ?>">
             <span class="nav-icon">
               <?= icon('settings') ?>
             </span><span class="nav-label"><?= $textbotlang['panel']['layoutThemeToggleLabel'] ?></span>
           </a>
+          <?php endif; ?>
+          <?php if (panelCan('content')): ?>
           <a href="bottext.php" class="nav-item <?= $activeNav === 'bottext' ? 'active' : '' ?>"
             title="<?= $textbotlang['panel']['bottextPageTitle'] ?>">
             <span class="nav-icon"><?= icon('edit') ?></span><span
               class="nav-label"><?= $textbotlang['panel']['bottextPageTitle'] ?></span>
           </a>
+          <?php endif; ?>
         </div>
+        <?php endif; ?>
         <div class="nav-section">
           <div class="nav-heading"><?= $textbotlang['panel']['layoutSidebarToggleLabel'] ?></div>
           <a href="settings.php" class="nav-item <?= $activeNav === 'settings' ? 'active' : '' ?>"

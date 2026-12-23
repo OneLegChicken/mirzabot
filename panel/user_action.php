@@ -1,6 +1,6 @@
 <?php
 require_once __DIR__ . '/inc/config.php';
-require_auth();
+require_auth('moderate');
 csrf_check_get();
 
 $action = $_GET['action'] ?? '';
@@ -38,7 +38,7 @@ switch ($action) {
         } else {
             update("user", "User_Status", "block", "id", $id);
             flash('success', sprintf($textbotlang['panel']['userActionUserBlockedSuccess'], $id));
-            error_log("Admin {$_SESSION['admin_user']} blocked user $id");
+            panelAudit('customer.' . $action, 'success', (string) $id);
         }
         break;
 
@@ -48,7 +48,7 @@ switch ($action) {
         } else {
             update("user", "User_Status", "active", "id", $id);
             flash('success', sprintf($textbotlang['panel']['userActionUserUnblockedSuccess'], $id));
-            error_log("Admin {$_SESSION['admin_user']} unblocked user $id");
+            panelAudit('customer.' . $action, 'success', (string) $id);
         }
         break;
 

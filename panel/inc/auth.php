@@ -1,7 +1,9 @@
 <?php
 require_once __DIR__ . '/security.php';
 
-function require_auth(): void
+require_once __DIR__ . '/access.php';
+
+function require_auth(string $permission = 'owner'): void
 {
     global $pdo;
     if (session_status() === PHP_SESSION_NONE) session_start();
@@ -17,6 +19,8 @@ function require_auth(): void
         || !hash_equals(panelCredential($admin, panelFactor($pdo, $owner)), $_SESSION['panel_credential'] ?? '')) {
         panelEnd();
     }
+    panelAccessSchema($pdo);
+    panelRequire($permission);
     db_query($pdo, 'UPDATE panel_sessions SET seen=? WHERE sid=? AND owner_id=?', [$now, panelSid(), $owner]);
 }
 
@@ -42,6 +46,7 @@ function csrf_check_post(): void
     global $textbotlang;
     $token = $_POST['_csrf'] ?? '';
     if (!csrf_check_value($token)) {
+        if (isset($_SESSION['panel_owner'])) panelAudit('csrf.post', 'denied');
         http_response_code(403);
         die($textbotlang['panel']['configInvalidRequest']);
     }
@@ -52,6 +57,7 @@ function csrf_check_get(): void
     global $textbotlang;
     $token = $_GET['_csrf'] ?? '';
     if (!csrf_check_value($token)) {
+        if (isset($_SESSION['panel_owner'])) panelAudit('csrf.get', 'denied');
         http_response_code(403);
         die($textbotlang['panel']['configInvalidRequest']);
     }

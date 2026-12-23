@@ -1,7 +1,7 @@
 <?php
 require_once __DIR__ . '/inc/config.php';
 require_once __DIR__ . '/inc/icons.php';
-require_auth();
+require_auth('catalog');
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'add') {
   csrf_check_post();
@@ -18,7 +18,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'add')
   }
   try {
     db_query($pdo, "INSERT INTO category (remark) VALUES (?)", [$remark]);
-    db_query($pdo, "UPDATE category SET display_order = id WHERE id = ?", [$pdo->lastInsertId()]);
+    $createdId = $pdo->lastInsertId();
+    db_query($pdo, "UPDATE category SET display_order = id WHERE id = ?", [$createdId]);
+    panelAudit('category.add', 'success', (string) $createdId);
     flash('success', $textbotlang['panel']['categoryAdded']);
   } catch (Exception $e) {
     flash('error', $textbotlang['panel']['productDbError'] . $e->getMessage());
@@ -39,6 +41,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'edit'
         move_display_order($pdo, 'category', $cid, (int) $_POST['position']);
       }
       $pdo->commit();
+      panelAudit('category.edit', 'success', (string) $cid);
       flash('success', $textbotlang['panel']['categoryEdited']);
     } catch (Exception $e) {
       if ($pdo->inTransaction()) {
@@ -54,6 +57,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'edit'
 if (isset($_GET['delete'])) {
   csrf_check_get();
   db_query($pdo, "DELETE FROM category WHERE id = ?", [(int) $_GET['delete']]);
+  panelAudit('category.delete', 'success', (string) (int) $_GET['delete']);
   flash('success', $textbotlang['panel']['categoryDeleted']);
   header('Location: category.php');
   exit;

@@ -5973,10 +5973,9 @@ if ($datain == "settimecornremove" && $adminrulecheck['rule'] == "administrator"
         sendmessage($from_id, $textbotlang['Admin']['manageadmin']['cannotDeleteMain'], null, 'HTML');
         return;
     }
-    $stmt = $pdo->prepare("DELETE FROM admin WHERE TRIM(id_admin) = :id_admin");
-    $stmt->bindParam(':id_admin', $idadmin, PDO::PARAM_STR);
-    $stmt->execute();
-    if ($stmt->rowCount() === 0) {
+    require_once __DIR__ . '/panel/inc/db.php';
+    require_once __DIR__ . '/panel/inc/access.php';
+    if (!panelRemoveAdmin($pdo, $idadmin, (string) $from_id)) {
         sendmessage($from_id, $textbotlang['Admin']['manageadmin']['notFound'], null, 'HTML');
         return;
     }

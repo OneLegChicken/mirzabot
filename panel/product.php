@@ -1,7 +1,7 @@
 <?php
 require_once __DIR__ . '/inc/config.php';
 require_once __DIR__ . '/inc/icons.php';
-require_auth();
+require_auth('catalog');
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'add') {
   csrf_check_post();
@@ -23,7 +23,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'add')
       "INSERT INTO product (name_product,code_product,price_product,Volume_constraint,Service_time,Location,agent,data_limit_reset,note,category,hide_panel,one_buy_status) VALUES (?,?,?,?,?,?,?,'no_reset',?,?,'{}','0')",
       [$name, $code, (int) ($_POST['price_product'] ?? 0), (int) ($_POST['volume_product'] ?? 0), (int) ($_POST['time_product'] ?? 0), $_POST['namepanel'] ?? '', $_POST['agent_product'] ?? '', $_POST['note_product'] ?? '', $_POST['category_product'] ?? '']
     );
-    db_query($pdo, "UPDATE product SET display_order = id, limit_ip = ? WHERE id = ?", [max(0, (int) ($_POST['limit_ip'] ?? 0)), $pdo->lastInsertId()]);
+    $createdId = $pdo->lastInsertId();
+    db_query($pdo, "UPDATE product SET display_order = id, limit_ip = ? WHERE id = ?", [max(0, (int) ($_POST['limit_ip'] ?? 0)), $createdId]);
+    panelAudit('product.add', 'success', (string) $createdId);
     flash('success', $textbotlang['panel']['productAddedPrefix'] . $name . $textbotlang['panel']['productAddedSuffix']);
   } catch (Exception $e) {
     flash('error', $textbotlang['panel']['productDbError'] . $e->getMessage());
@@ -69,6 +71,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'bulk'
     } else {
       $fail($bt['bulkErrOp']);
     }
+    panelAudit('product.bulk.' . $op, 'success', '', 'count=' . count($ids));
     flash('success', sprintf($bt['bulkDone'], count($ids)));
   } catch (Throwable $e) {
     if ($pdo->inTransaction()) {
@@ -96,6 +99,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'edit'
         move_display_order($pdo, 'product', $pid, (int) $_POST['position']);
       }
       $pdo->commit();
+      panelAudit('product.edit', 'success', (string) $pid);
       flash('success', $textbotlang['panel']['productEdited']);
     } catch (Exception $e) {
       if ($pdo->inTransaction()) {
@@ -111,6 +115,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'edit'
 if (isset($_GET['delete'])) {
   csrf_check_get();
   db_query($pdo, "DELETE FROM product WHERE id = ?", [(int) $_GET['delete']]);
+  panelAudit('product.delete', 'success', (string) (int) $_GET['delete']);
   flash('success', $textbotlang['panel']['productDeleted']);
   header('Location: product.php');
   exit;

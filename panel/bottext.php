@@ -1,7 +1,7 @@
 <?php
 require_once __DIR__ . '/inc/config.php';
 require_once __DIR__ . '/inc/icons.php';
-require_auth();
+require_auth('content');
 
 $langs = $textbotlang['bottext']['langs'];
 $lang = isset($langs[$_GET['lang'] ?? '']) ? $_GET['lang'] : 'fa';
@@ -50,6 +50,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
         $saved = !is_file($overrideFile) || @unlink($overrideFile);
     }
+    panelAudit('bot.text', $saved ? 'success' : 'failed');
     if ($saved && function_exists('opcache_invalidate'))
         opcache_invalidate($overrideFile, true);
     $phpUser = function_exists('posix_geteuid') ? (posix_getpwuid(posix_geteuid())['name'] ?? 'www-data') : 'www-data';
