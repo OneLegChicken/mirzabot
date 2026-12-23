@@ -41,19 +41,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
       if (!$storedIsHash) {
         $hash = password_hash($password, PASSWORD_BCRYPT, ['cost' => 12]);
-        update("admin", "password", $hash, "username", $username);
+        db_query($pdo, 'UPDATE admin SET password=? WHERE id_admin=?', [$hash, $admin['id_admin']]);
+        $admin['password'] = $hash;
       }
-      clear_login_rate($ip);
-      if (!session_regenerate_id(true)) {
-        http_response_code(503);
+      panelSchema($pdo);
+      $factor = panelFactor($pdo, (string) $admin['id_admin']);
+      $hadFactor = $factor !== null;
+      if (!panelVerify($pdo, $factor, panelCode(), true)) {
+        $error = $textbotlang['panel']['loginWrongCredentials'] . ' ' . $securityText['failed'];
+      } else {
+        clear_login_rate($ip);
+        panelStart($pdo, $admin, $factor);
+        if ($hadFactor && !$factor) flash('error', $securityText['reset']);
+        flash('success', $textbotlang['panel']['loginWelcomeBack'] . $admin['username']);
+        header('Location: index.php');
         exit;
       }
-      unset($_SESSION['csrf']);
-      $_SESSION['admin_user'] = $admin['username'];
-      $_SESSION['login_time'] = time();
-      flash('success', $textbotlang['panel']['loginWelcomeBack'] . $admin['username']);
-      header('Location: index.php');
-      exit;
     } else {
       $error = $textbotlang['panel']['loginWrongCredentials'];
       error_log("Panel authentication failed");
@@ -70,7 +73,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   <meta name="theme-color" content="#0F172A" id="mtc">
   <title><?= $textbotlang['panel']['loginPanelTitle'] ?></title>
   <link rel="stylesheet" href="css/<?= $panelLang === 'fa' ? 'style' : 'style-ltr' ?>.css?v=<?= filemtime(__DIR__ . '/css/' . ($panelLang === 'fa' ? 'style' : 'style-ltr') . '.css') ?>">
-  <script>(function () { var t = localStorage.getItem('panel-theme') || 'navy'; document.documentElement.setAttribute('data-theme', t); var c = { navy: '#0F172A', purple: '#180D2E', emerald: '#0A1F1C', sunset: '#1A0D0D', slate: '#080808', light: '#F1F5F9', linen: '#FAF7F2', mint: '#F0FDF4', lavender: '#FAF5FF' }; var m = document.getElementById('mtc'); if (m && c[t]) m.content = c[t]; })();</script>
+  <script nonce="<?= $panelNonce ?>">(function () { var t = localStorage.getItem('panel-theme') || 'navy'; document.documentElement.setAttribute('data-theme', t); var c = { navy: '#0F172A', purple: '#180D2E', emerald: '#0A1F1C', sunset: '#1A0D0D', slate: '#080808', light: '#F1F5F9', linen: '#FAF7F2', mint: '#F0FDF4', lavender: '#FAF5FF' }; var m = document.getElementById('mtc'); if (m && c[t]) m.content = c[t]; })();</script>
 </head>
 
 <body>
@@ -90,7 +93,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <h1><?= $textbotlang['panel']['loginButton'] ?></h1>
         <p class="lede"><?= $textbotlang['panel']['loginRememberMe'] ?></p>
         <?php if ($error): ?>
-          <div class="notice notice-no" style="margin-bottom:20px"><?= htmlspecialchars($error) ?></div>
+          <div role="alert" class="notice notice-no" style="margin-bottom:20px"><?= htmlspecialchars($error) ?></div>
         <?php endif; ?>
         <form class="auth-form" method="POST" autocomplete="on">
           <?php ?>
@@ -105,6 +108,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <label for="password"><?= $textbotlang['panel']['loginErrorTitle'] ?></label>
             <input type="password" id="password" name="password" class="input" placeholder="••••••••"
               autocomplete="current-password" required maxlength="200">
+          </div>
+          <div class="field">
+            <label for="code"><?= $securityText['code'] ?></label>
+            <input id="code" name="code" class="input" type="password" dir="ltr"
+              maxlength="32" autocomplete="one-time-code" spellcheck="false">
           </div>
           <button type="submit" class="btn btn-primary" id="loginBtn">
             <span id="loginText"><?= $textbotlang['panel']['loginShowPassword'] ?></span>

@@ -188,7 +188,7 @@ include __DIR__ . '/inc/layout_head.php';
   </div>
 </div>
 
-<script>
+<script nonce="<?= $panelNonce ?>">
 window.openEditModal = function(c) {
   document.getElementById('edit_id').value = c.id || '';
   document.getElementById('edit_remark').value = c.remark || '';

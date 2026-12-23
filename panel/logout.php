@@ -1,17 +1,11 @@
 <?php
-ini_set('session.use_strict_mode', '1');
-ini_set('session.use_only_cookies', '1');
-session_start();
-$_SESSION = [];
-$cookie = session_get_cookie_params();
-setcookie(session_name(), '', [
-    'expires' => 1,
-    'path' => '/',
-    'domain' => $cookie['domain'],
-    'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
-    'httponly' => true,
-    'samesite' => 'Lax',
-]);
-session_destroy();
-header('Location: login.php');
-exit;
+require_once __DIR__ . '/inc/config.php';
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    header('Allow: POST');
+    http_response_code(405);
+    exit;
+}
+require_auth();
+csrf_check_post();
+db_query($pdo, 'DELETE FROM panel_sessions WHERE sid=? AND owner_id=?', [panelSid(), $_SESSION['panel_owner']]);
+panelEnd();

@@ -2,8 +2,9 @@
 require_once __DIR__ . '/inc/config.php';
 require_once __DIR__ . '/inc/icons.php';
 require_auth();
+require __DIR__ . '/inc/security_actions.php';
 
-$sessionAdmin = db_fetch($pdo, 'SELECT id_admin FROM admin WHERE username = ?', [$_SESSION['admin_user']]);
+$sessionAdmin = db_fetch($pdo, 'SELECT id_admin FROM admin WHERE id_admin = ?', [$owner]);
 $configuredOwner = (string) $adminnumber;
 $canManageBackups = $configuredOwner !== '' && (string) ($sessionAdmin['id_admin'] ?? '') === $configuredOwner;
 $backupLabels = $textbotlang['panel']['backupSettings'];
@@ -35,7 +36,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'chang
     $cur = $_POST['current_password'] ?? '';
     $new = $_POST['new_password'] ?? '';
     $confirm = $_POST['confirm_password'] ?? '';
-    $admin = db_fetch($pdo, "SELECT * FROM admin WHERE username = ?", [$_SESSION['admin_user']]);
+    if (!is_string($cur) || !is_string($new) || !is_string($confirm)) {
+        http_response_code(400);
+        exit;
+    }
+    $admin = db_fetch($pdo, "SELECT * FROM admin WHERE id_admin = ?", [$owner]);
     $storedPassword = (string) ($admin['password'] ?? '');
     $storedIsHash = str_starts_with($storedPassword, '$2') || str_starts_with($storedPassword, '$argon2');
     $valid = $storedIsHash ? password_verify($cur, $storedPassword) : hash_equals($storedPassword, $cur);
@@ -47,8 +52,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'chang
     } elseif (strlen($new) < 6) {
         flash('error', $textbotlang['panel']['settingsPasswordMinLength']);
     } else {
-        update("admin", "password", password_hash($new, PASSWORD_BCRYPT, ['cost' => 12]), "username", $_SESSION['admin_user']);
-        flash('success', $textbotlang['panel']['settingsPasswordChanged']);
+        db_query($pdo, 'UPDATE admin SET password=? WHERE id_admin=?',
+            [password_hash($new, PASSWORD_BCRYPT, ['cost' => 12]), $owner]);
+        panelSignOutAll($pdo, $owner);
     }
     header('Location: settings.php?tab=security');
     exit;
@@ -178,6 +184,7 @@ include __DIR__ . '/inc/layout_head.php';
     </div>
 
 <?php elseif ($tab === 'security'): ?>
+    <?php include __DIR__ . '/inc/security_view.php'; ?>
 
     <div class="two-col">
         <div class="card fade-up">
@@ -233,7 +240,10 @@ include __DIR__ . '/inc/layout_head.php';
                 <div>
                     <div class="card-title"><?= $textbotlang['panel']['settingsLogoutBtn'] ?></div>
                 </div>
-                <a href="logout.php" class="btn btn-no btn-sm"><?= icon('logout', 13) ?> <?= $textbotlang['panel']['settingsSystemInfoTitle'] ?></a>
+                <form method="post" action="logout.php" style="margin:0">
+            <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
+            <button type="submit" class="btn btn-no btn-sm"><?= icon('logout', 13) ?> <?= $textbotlang['panel']['settingsSystemInfoTitle'] ?></button>
+          </form>
             </div>
             <div class="kv-list">
                 <div class="kv">

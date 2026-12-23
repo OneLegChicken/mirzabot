@@ -18,7 +18,7 @@ $initials = mb_strtoupper(mb_substr($currentUser, 0, 1, 'UTF-8'), 'UTF-8');
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title><?= $textbotlang['panel']['layoutBrandName'] ?></title>
   <link rel="stylesheet" href="css/<?= $panelLang === 'fa' ? 'style' : 'style-ltr' ?>.css?v=<?= filemtime(__DIR__ . '/../css/' . ($panelLang === 'fa' ? 'style' : 'style-ltr') . '.css') ?>">
-  <script>
+  <script nonce="<?= $panelNonce ?>">
     (function () {
       var t = localStorage.getItem('panel-theme') || 'navy';
       var bg = {
@@ -38,14 +38,14 @@ $initials = mb_strtoupper(mb_substr($currentUser, 0, 1, 'UTF-8'), 'UTF-8');
         root.classList.add('sb-pre-collapsed');
     }());
   </script>
-  <script>
+  <script nonce="<?= $panelNonce ?>">
     window.PANEL_I18N = <?= json_encode(
       array_filter(
         $textbotlang['panel'] ?? [],
         fn($k) => preg_match('/^js[A-Z]/', $k) === 1,
         ARRAY_FILTER_USE_KEY
       ),
-      JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+      JSON_UNESCAPED_UNICODE | JSON_HEX_TAG
     ) ?>;
     window.t = function (key, vars) {
       var s = (window.PANEL_I18N && window.PANEL_I18N[key]) || key;
@@ -148,10 +148,13 @@ $initials = mb_strtoupper(mb_substr($currentUser, 0, 1, 'UTF-8'), 'UTF-8');
             <span class="nav-icon"><?= icon('settings') ?></span><span
               class="nav-label"><?= $textbotlang['panel']['layoutProfileMenuLabel'] ?></span>
           </a>
-          <a href="logout.php" class="nav-item" title="<?= $textbotlang['panel']['layoutPageTitleLogout'] ?>">
+          <form method="post" action="logout.php" style="margin:0">
+            <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
+            <button type="submit" class="nav-item" title="<?= $textbotlang['panel']['layoutPageTitleLogout'] ?>">
             <span class="nav-icon"><?= icon('logout') ?></span><span
               class="nav-label"><?= $textbotlang['panel']['layoutNotificationsLabel'] ?></span>
-          </a>
+          </button>
+          </form>
         </div>
       </nav>
       <div class="sidebar-foot">
@@ -180,8 +183,11 @@ $initials = mb_strtoupper(mb_substr($currentUser, 0, 1, 'UTF-8'), 'UTF-8');
           <?php include __DIR__ . '/lang_menu.php'; ?>
           <a href="settings.php" class="icon-btn"
             title="<?= $textbotlang['panel']['layoutPageTitleSettings'] ?>"><?= icon('settings', 16) ?></a>
-          <a href="logout.php" class="icon-btn"
-            title="<?= $textbotlang['panel']['layoutPageTitleLogout'] ?>"><?= icon('logout', 16) ?></a>
+          <form method="post" action="logout.php" style="margin:0">
+            <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
+            <button type="submit" class="icon-btn"
+            title="<?= $textbotlang['panel']['layoutPageTitleLogout'] ?>"><?= icon('logout', 16) ?></button>
+          </form>
         </div>
       </header>
       <main class="content">

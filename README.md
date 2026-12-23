@@ -11,6 +11,18 @@
 
 The bot offers /about and /source in private chat. Refresh bot commands from the admin menu for existing installations. Git archives embed the source revision. For manual deployments set MIRZA_SOURCE_URL to a public HTTPS link to the complete deployed source, including local changes. Verify the link in the bot and panel after deployment.
 
+## Admin panel security
+
+Serve the panel over HTTPS. If a reverse proxy terminates TLS, configure the trusted web server to set PHP's HTTPS flag. The panel sets HSTS for one year on HTTPS responses. The first successful password check creates the `panel_sessions` and `panel_factors` tables if needed. Allow table creation on first use. Existing panel sessions must sign in again after this update.
+
+Go to **Settings → Security** to enroll each administrator separately. Enter your current password, add the displayed key to an authenticator app as a time-based account (SHA-1, six digits, 30 seconds), and store the recovery code offline. Confirm with a fresh code within ten minutes. After enrollment, wait for the next code to sign in. The server and phone clocks must be synchronized.
+
+If you lose your authenticator, enter your password and single-use recovery code at login. This disables 2FA and revokes existing sessions. Enroll again immediately. Keep the recovery code separate from your password.
+
+For independent encryption of authenticator secrets, set `MIRZA_PANEL_2FA_KEY` in the PHP environment to a stable, private random value of at least 32 bytes **before enrollment**. Back it up separately. Without this setting the panel derives its encryption key from the bot token. Changing the active key or rotating that token when used as the fallback requires recovery codes or disabling and re-enrolling 2FA beforehand.
+
+Settings → Security lists active sessions and lets you revoke one or all others. Sessions expire after 30 minutes idle or 12 hours total, or earlier if the host removes session data. Changing your password or 2FA signs out all panel sessions. These controls apply to the web panel only.
+
 ## 📚 Contents
 
 - [Overview](#-overview)
@@ -308,6 +320,6 @@ The scenario seeds unpaid orders, links invoices, checks terms and cancellation,
 
 [Security checks](https://github.com/OneLegChicken/mirzabot/actions/workflows/security.yml) runs on main pushes, pull requests into main, weekly and on demand. It checks Composer advisories, scans the current source snapshot with Gitleaks, and exercises session handling, webhook credentials and installer defaults. Dependabot proposes Composer and GitHub Actions updates for review.
 
-Run `php .github/tests/security.php` in a clean source checkout and `python3 .github/tests/panel_session.py` with PHP CLI and PDO SQLite on PATH. The login test uses a temporary local site and a randomly generated administrator password. Keep the tracked config.php template unconfigured. Apply credentials only to the installed copy. Set MIRZA_TOKEN in your local shell before using the example curl commands, and keep it out of source control.
+Run `php .github/tests/security.php` in a clean source checkout and `python3 .github/tests/panel_session.py` with PHP CLI and PDO SQLite on PATH. The login test uses a temporary local site, an isolated SQLite file and a randomly generated administrator password. It checks headers, session expiration, revocation, two-factor login, code reuse and recovery. Keep the tracked config.php template unconfigured. Apply credentials only to the installed copy. Set MIRZA_TOKEN in your local shell before using the example curl commands, and keep it out of source control.
 
 Serve the panel and installer over HTTPS. The Apache access rules require .htaccess support. On other servers, configure equivalent restrictions for internal files, local credentials, backups and repository metadata. Keep application logs outside the document root.

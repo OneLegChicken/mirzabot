@@ -9,6 +9,8 @@ function expectControl(bool $condition, string $message): void
 {
     if (!$condition) throw new RuntimeException($message);
 }
+// RFC 6238 Appendix B, SHA-1 at 59 seconds, truncated to six digits.
+expectControl(panelOtp('12345678901234567890', 1) === '287082', 'Authenticator compatibility');
 session_start();
 expectControl(!csrf_check_value(''), 'A session token is required');
 $token = csrf_token();

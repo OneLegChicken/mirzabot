@@ -1,26 +1,23 @@
 <?php
+require_once __DIR__ . '/security.php';
 
 function require_auth(): void
 {
-    if (session_status() === PHP_SESSION_NONE)
-        session_start();
     global $pdo;
-    if (empty($_SESSION['admin_user'])) {
-        header('Location: login.php');
-        exit;
+    if (session_status() === PHP_SESSION_NONE) session_start();
+    if (empty($_SESSION['admin_user']) || !isset($_SESSION['panel_owner'])) panelEnd();
+    $owner = $_SESSION['panel_owner'];
+    $admin = db_fetch($pdo, 'SELECT id_admin, password, rule FROM admin WHERE username=? AND id_admin=?',
+        [$_SESSION['admin_user'], $owner]);
+    if (!$admin || $admin['rule'] !== 'administrator') panelEnd();
+    $now = time();
+    $session = db_fetch($pdo, 'SELECT issued, seen FROM panel_sessions WHERE sid=? AND owner_id=?',
+        [panelSid(), $owner]);
+    if (!$session || $session['seen'] <= $now - PANEL_IDLE || $session['issued'] <= $now - PANEL_LIFETIME
+        || !hash_equals(panelCredential($admin, panelFactor($pdo, $owner)), $_SESSION['panel_credential'] ?? '')) {
+        panelEnd();
     }
-    try {
-        $admin = db_fetch($pdo, "SELECT id_admin, rule FROM admin WHERE username = ?", [$_SESSION['admin_user']]);
-        if (!$admin || $admin['rule'] !== 'administrator') {
-            session_destroy();
-            header('Location: login.php');
-            exit;
-        }
-    } catch (Exception $e) {
-        session_destroy();
-        header('Location: login.php');
-        exit;
-    }
+    db_query($pdo, 'UPDATE panel_sessions SET seen=? WHERE sid=? AND owner_id=?', [$now, panelSid(), $owner]);
 }
 
 function csrf_token(): string
