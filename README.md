@@ -1,13 +1,13 @@
 <div align="center">
 
-# 🤖 Mirza Bot
+# 🤖 Mirza Bot (OneLegChicken fork)
 
 ### A Telegram bot for selling VPN services, with fully automated config creation.
 ---
 </div>
 
 
-> **Modified by OneLegChicken on 2026-12-23.** Based on [MirzaBot](https://github.com/mahdiMGF2/mirzabot). See [AGPLv3](LICENSE), [additional terms](NOTICE) and [fork changes](#changes-in-this-fork).
+> **Modified by OneLegChicken on 2026-12-23.** Based on [MirzaBot](https://github.com/mahdiMGF2/mirzabot). See [AGPLv3 or later](LICENSE), [additional terms](NOTICE) and [fork changes](#changes-in-this-fork).
 
 The bot offers /about and /source in private chat. Refresh bot commands from the admin menu for existing installations. Git archives embed the source revision. For manual deployments set MIRZA_SOURCE_URL to a public HTTPS link to the complete deployed source, including local changes. Verify the link in the bot and panel after deployment.
 
@@ -273,12 +273,12 @@ The bot and the web panel are fully translated into:
 
 Copyright (C) 2025 [MirzaBot](https://github.com/mahdiMGF2/mirzabot) and contributors.
 
-Mirza Bot is released under the [GNU AGPL v3](LICENSE), with the additional terms in [NOTICE](NOTICE):
+This repository is a [modified fork maintained by OneLegChicken](https://github.com/OneLegChicken/mirzabot). The upstream project is licensed under the [GNU AGPL v3](LICENSE) or any later version, with additional terms in [NOTICE](NOTICE).
 
-- Keep the `NOTICE` file and the attribution to **MirzaBot** in the web panel footer and the bot's about message.
-- Do not present this project, or a renamed copy of it, as your own original work.
-- Do not use the MirzaBot name to sell copies of this project or services based on it.
-- If you run a modified version, mark it as modified and offer its source code to its users.
+- **Attribution.** Keep the `NOTICE` file in every copy. Both the web panel footer and the bot’s `/about` message must credit [MirzaBot](https://github.com/mahdiMGF2/mirzabot) and link to that upstream repository.
+- **Modifications.** Clearly identify modified versions and include a relevant modification date. Give credit to the original authors even if you rename the project.
+- **Names.** Apart from the required attribution, the upstream terms grant no permission to use **MirzaBot** or **Mirza** for publicity, as trademarks, or to sell copies of the software or services based on it.
+- **Source access.** If you run a modified version, prominently offer every remote user free access to the complete corresponding source of the version they use, including your changes. In this fork, users can send `/source` in a private chat or follow the source link in the web panel footer.
 
 ---
 
