@@ -2,6 +2,7 @@ FROM php:8.3-cli
 RUN docker-php-ext-install pdo_mysql
 WORKDIR /test
 COPY function.php panels.php telegram_webhook.php payment_delivery.php payment_checkout.php customer_orders.php admin_receipts.php admin_digipay.php ./
+COPY backend/ backend/
 COPY panels/Api/nodex.php panels/Api/
 COPY panels/Drivers/NodeX.php panels/Drivers/
 COPY panels/BasePanelDriver.php panels/PanelRegistry.php panels/

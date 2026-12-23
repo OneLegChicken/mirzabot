@@ -1,5 +1,6 @@
 **
 !function.php
+!backend/*.php
 !panels.php
 !telegram_webhook.php
 !payment_delivery.php

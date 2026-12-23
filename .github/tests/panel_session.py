@@ -231,6 +231,7 @@ def exercise(port, password):
 
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
+    shutil.copytree(root / "backend", work / "backend")
     shutil.copytree(root / "panel", work / "panel")
     for name in ["lang/fa.php", "lang/en.php", "lang/ru.php", "lang/zh.php", "legal.php", "backup_support.php", "function.php", "payment_delivery.php", "telegram_webhook.php"]:
         (work / name).parent.mkdir(exist_ok=True, parents=True)

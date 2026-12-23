@@ -27,4 +27,5 @@ jobs:
           coverage: none
       - name: Check PHP syntax
         run: git ls-files -z '*.php' | xargs -0 -r php -l
+      - run: php .github/tests/backend.php
       - run: php .github/tests/regression.php
