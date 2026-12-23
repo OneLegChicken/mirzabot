@@ -1,5 +1,6 @@
 <?php ?>
-    <footer dir="ltr" style="margin-top:32px;text-align:center;font-size:.75rem;color:var(--mute)">Powered by <a href="https://github.com/mahdiMGF2/mirzabot" target="_blank" rel="noopener">MirzaBot</a> · © MirzaBot &amp; contributors · <a href="https://github.com/mahdiMGF2/mirzabot/blob/main/LICENSE" target="_blank" rel="noopener">AGPL-3.0</a></footer>
+    <?php require_once dirname(__DIR__, 2) . '/legal.php'; ?>
+    <footer dir="ltr" style="margin-top:32px;text-align:center;font-size:.85rem"><?= mirzaLegalNotice() ?></footer>
   </main>
 </div>
 

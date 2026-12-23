@@ -7,6 +7,10 @@
 </div>
 
 
+> **Modified by OneLegChicken on 2026-12-23.** Based on [MirzaBot](https://github.com/mahdiMGF2/mirzabot). See [AGPLv3](LICENSE), [additional terms](NOTICE) and [fork changes](#changes-in-this-fork).
+
+The bot offers /about and /source in private chat. Refresh bot commands from the admin menu for existing installations. Git archives embed the source revision. For manual deployments set MIRZA_SOURCE_URL to a public HTTPS link to the complete deployed source, including local changes. Verify the link in the bot and panel after deployment.
+
 ## 📚 Contents
 
 - [Overview](#-overview)

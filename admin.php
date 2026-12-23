@@ -1543,6 +1543,8 @@ elseif ($datain == "systemsms") {
     $response = telegram('setMyCommands', [
         'commands' => json_encode([
             ['command' => 'start', 'description' => $textbotlang['keyboard']['start']],
+            ['command' => 'about', 'description' => 'About MirzaBot / درباره ربات'],
+            ['command' => 'source', 'description' => 'Source code / کد منبع'],
             ['command' => 'buy', 'description' => $textbotlang['textbot']['sell']],
             ['command' => 'services', 'description' => $textbotlang['textbot']['purchasedServices']],
             ['command' => 'free', 'description' => $textbotlang['textbot']['userTest']],

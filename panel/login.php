@@ -115,6 +115,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <div class="auth-bottom"><?= $textbotlang['panel']['loginHidePassword'] ?></div>
         <div style="margin-top:16px;display:flex;justify-content:center"><?php include __DIR__ . '/inc/lang_menu.php'; ?></div>
       </div>
+    <?php require_once dirname(__DIR__) . '/legal.php'; ?>
+    <footer dir="ltr" style="margin-top:32px;text-align:center;font-size:.85rem"><?= mirzaLegalNotice() ?></footer>
     </main>
   </div>
   <script src="js/login.js?v=<?= filemtime(__DIR__ . '/js/login.js') ?>"></script>
