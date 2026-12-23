@@ -1,27 +1,19 @@
-window.switchTab = function (name) {
-    var panes = { orders: 'paneOrders', pay: 'panePay', refs: 'paneRefs' };
-    var tabs = { orders: 'tabOrders', pay: 'tabPay', refs: 'tabRefs' };
-
-    Object.values(panes).forEach(function (id) {
-        var el = document.getElementById(id);
-        if (el) el.style.display = 'none';
-    });
-
-    Object.values(tabs).forEach(function (id) {
-        var el = document.getElementById(id);
-        if (el) {
-            el.style.background = 'transparent';
-            el.style.color = 'var(--mute)';
-            el.style.border = 'none';
-        }
-    });
-
-    var pane = document.getElementById(panes[name]);
-    if (pane) pane.style.display = 'block';
-
-    var tab = document.getElementById(tabs[name]);
-    if (tab) {
-        tab.style.background = 'var(--ac)';
-        tab.style.color = 'var(--btn-ac-text, #fff)';
-    }
-};
+(function () {
+    const link = document.getElementById('history-link');
+    const orderUrl = link.getAttribute('href');
+    const tabs = { activity: 'Activity', orders: 'Orders', pay: 'Pay', refs: 'Refs' };
+    window.switchTab = function (selected) {
+        Object.entries(tabs).forEach(function ([key, suffix]) {
+            const button = document.getElementById('tab' + suffix);
+            const panel = document.getElementById('pane' + suffix);
+            if (!button || !panel) return;
+            button.setAttribute('aria-controls', panel.id);
+            button.setAttribute('aria-pressed', String(key === selected));
+            panel.hidden = key !== selected;
+            panel.style.display = panel.hidden ? 'none' : 'block';
+        });
+        link.hidden = selected !== 'orders' && selected !== 'pay';
+        link.href = selected === 'pay' ? orderUrl.replace('invoice.php', 'payment.php') : orderUrl;
+    };
+    switchTab('activity');
+})();

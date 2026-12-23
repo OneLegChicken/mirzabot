@@ -2,7 +2,9 @@
 require_once __DIR__ . '/inc/config.php';
 require_once __DIR__ . '/inc/icons.php';
 require_auth('records');
+require_once __DIR__ . '/inc/workspace.php';
 
+$incomplete = false;
 $totalUsers = 0;
 $newToday = 0;
 $totalRevenue = 0;
@@ -15,18 +17,21 @@ try {
     $totalUsers = db_count($pdo, "SELECT COUNT(*) FROM user");
     $newToday = db_count($pdo, "SELECT COUNT(*) FROM user WHERE CAST(register AS UNSIGNED) >= ?", [strtotime('today')]);
 } catch (Exception $e) {
+    $incomplete = true;
 }
 
 try {
     $totalRevenue = (int) db_query($pdo, "SELECT COALESCE(SUM(price_product),0) FROM invoice WHERE Status IN $salesStatuses")->fetchColumn();
     $activeNow = db_count($pdo, "SELECT COUNT(*) FROM invoice WHERE Status='active'");
 } catch (Exception $e) {
+    $incomplete = true;
 }
 
 try {
     $pendingPay = db_count($pdo, "SELECT COUNT(*) FROM payment_report WHERE payment_Status='waiting'");
     $txToday = db_count($pdo, "SELECT COUNT(*) FROM payment_report WHERE time LIKE ?", [date('Y/m/d') . '%']);
 } catch (Exception $e) {
+    $incomplete = true;
 }
 
 $chartRanges = [
@@ -36,7 +41,7 @@ $chartRanges = [
     'quarter' => [strtotime('today -89 days'), 90, 'day', 'Y-m-d', 'm-d'],
     'year' => [strtotime(date('Y-m-01') . ' -11 months'), 12, 'month', 'Y-m', 'Y-m'],
 ];
-$chartRange = isset($chartRanges[$_GET['range'] ?? '']) ? $_GET['range'] : 'month';
+$chartRange = is_string($_GET['range'] ?? null) && isset($chartRanges[$_GET['range']]) ? $_GET['range'] : 'month';
 [$chartStart, $chartCount, $chartStep, $chartKey, $chartLabel] = $chartRanges[$chartRange];
 $chartBuckets = [];
 $chartLabels = [];
@@ -71,6 +76,7 @@ try {
         }
     }
 } catch (Exception $e) {
+    $incomplete = true;
 }
 $dailyCharts = [
     ['title' => $textbotlang['panel']['dashChartSalesAmount'], 'unit' => $textbotlang['panel']['dashChartUnitToman'], 'series' => $salesAmount],
@@ -83,6 +89,7 @@ foreach ($dailyCharts as $index => $chart) {
     $dailyCharts[$index]['total'] = number_format(array_sum($chart['series']));
 }
 if (isset($_GET['ajax'])) {
+    if ($incomplete) http_response_code(503);
     header('Content-Type: application/json; charset=utf-8');
     echo json_encode(array_map(fn($chart) => ['points' => $chart['points'], 'total' => $chart['total']], $dailyCharts));
     exit;
@@ -93,10 +100,12 @@ $recentUsers = [];
 try {
     $recentInvoices = db_fetchAll($pdo, "SELECT * FROM invoice ORDER BY time_sell DESC LIMIT 8");
 } catch (Exception $e) {
+    $incomplete = true;
 }
 try {
     $recentUsers = db_fetchAll($pdo, "SELECT * FROM user ORDER BY register DESC LIMIT 8");
 } catch (Exception $e) {
+    $incomplete = true;
 }
 
 $pageTitle = $textbotlang['panel']['dashboardTitle'];
@@ -105,67 +114,53 @@ $showPageHead = false;
 include __DIR__ . '/inc/layout_head.php';
 ?>
 
-<div class="stats fade-up">
-    <div class="stat">
-        <div class="stat-label"><?= $textbotlang['panel']['dashTotalUsers'] ?></div>
-        <div class="stat-num"><?= number_format($totalUsers) ?></div>
-        <div class="stat-meta"><?= $newToday > 0 ? '<span class="up">+' . $newToday . $textbotlang['panel']['dashTodaySpan'] : $textbotlang['panel']['dashNoChange'] ?>
-        </div>
+<?php if ($incomplete): ?><p role="alert" class="notice notice-no"><?= $viewText['unavailable'] ?></p><?php endif; ?>
+<section class="overview">
+  <?php foreach ([
+    ['users', 'dashTotalUsers', $totalUsers, 'users.php', '+' . number_format($newToday) . ' · ' . $ui['dashRangeToday']],
+    ['invoice', 'dashTotalRevenue', $totalRevenue, 'invoice.php', $ui['dashChartUnitToman']],
+    ['server', 'dashActiveService', $activeNow, 'invoice.php?status=active', $ui['dashStatusActive']],
+    ['card', 'dashPendingPayment', $pendingPay, 'payment.php?status=waiting', $ui['dashTodayTransaction'] . ' · ' . number_format($txToday)]
+  ] as [$glyph, $key, $count, $url, $meta]): ?>
+    <a class="overview-item" href="<?= $url ?>">
+      <span><?= icon($glyph, 18) ?> <?= $ui[$key] ?></span>
+      <strong dir="ltr"><?= number_format($count) ?></strong>
+      <small><?= $meta ?></small>
+    </a>
+  <?php endforeach; ?>
+</section>
+<section class="card chart-grid" id="charts">
+  <div class="trend-head">
+    <h2><?= $viewText['trends'] ?></h2>
+    <div class="range-tabs">
+      <?php foreach (['today'=>'dashRangeToday','week'=>'dashRangeWeek','month'=>'dashRangeMonth','quarter'=>'dashRangeQuarter','year'=>'dashRangeYear'] as $rangeKey=>$rangeText): ?>
+        <a href="?range=<?= $rangeKey ?>#charts" <?= $chartRange === $rangeKey ? 'class="active" aria-current="true"' : '' ?>><?= $ui[$rangeText] ?></a>
+      <?php endforeach; ?>
     </div>
-    <div class="stat ok">
-        <div class="stat-label"><?= $textbotlang['panel']['dashTotalRevenue'] ?></div>
-        <div class="stat-num">
-            <?= $totalRevenue >= 1_000_000
-                ? number_format($totalRevenue / 1_000_000, 1) . $textbotlang['panel']['dashUnitMillionToman']
-                : number_format($totalRevenue) . $textbotlang['panel']['dashUnitToman'] ?>
-        </div>
-        <div class="stat-meta"><?= $textbotlang['panel']['dashTotalSales'] ?></div>
-    </div>
-    <div class="stat warn">
-        <div class="stat-label"><?= $textbotlang['panel']['dashActiveService'] ?></div>
-        <div class="stat-num"><?= number_format($activeNow) ?></div>
-    </div>
-    <div class="stat <?= $pendingPay > 0 ? 'no' : '' ?>">
-        <div class="stat-label"><?= $pendingPay > 0 ? $textbotlang['panel']['dashPendingPayment'] : $textbotlang['panel']['dashTodayTransaction'] ?></div>
-        <div class="stat-num" style="<?= $pendingPay > 0 ? 'color:var(--no)' : '' ?>">
-            <?= number_format($pendingPay > 0 ? $pendingPay : $txToday) ?>
-        </div>
-        <div class="stat-meta">
-            <?= $pendingPay > 0 ? $textbotlang['panel']['dashReviewLink'] : $textbotlang['panel']['dashStatusRegistered'] ?>
-        </div>
-    </div>
-</div>
-
-<div class="range-tabs fade-up" id="charts">
-    <?php foreach (['today' => 'dashRangeToday', 'week' => 'dashRangeWeek', 'month' => 'dashRangeMonth', 'quarter' => 'dashRangeQuarter', 'year' => 'dashRangeYear'] as $rangeKey => $rangeText): ?>
-        <a href="?range=<?= $rangeKey ?>#charts" class="<?= $chartRange === $rangeKey ? 'active' : '' ?>"><?= $textbotlang['panel'][$rangeText] ?></a>
+  </div>
+  <div class="metric-switch" aria-live="polite">
+    <?php foreach ($dailyCharts as $i=>$chart): ?>
+      <button type="button" aria-pressed="<?= $i === 0 ? 'true' : 'false' ?>" aria-controls="plot-<?= $i ?>">
+        <span><?= htmlspecialchars($chart['title']) ?></span>
+        <strong class="chart-total"><?= $chart['total'] ?></strong> <small><?= htmlspecialchars($chart['unit']) ?></small>
+      </button>
     <?php endforeach; ?>
-</div>
+  </div>
+  <?php foreach ($dailyCharts as $i=>$chart): ?>
+    <div id="plot-<?= $i ?>" class="day-chart" <?= $i ? 'hidden' : '' ?> role="img"
+      aria-label="<?= htmlspecialchars($chart['title']) ?>" data-unit="<?= htmlspecialchars($chart['unit']) ?>"
+      data-series="<?= htmlspecialchars(json_encode($chart['points']), ENT_QUOTES) ?>"></div>
+  <?php endforeach; ?>
+</section>
 
-<div class="two-col chart-grid fade-up">
-    <?php foreach ($dailyCharts as $chart): ?>
-        <div class="card">
-            <div class="card-head">
-                <div>
-                    <div class="card-title"><?= htmlspecialchars($chart['title']) ?></div>
-                    <div class="card-subtitle"><?= $textbotlang['panel']['dashChartTotal'] ?> <span class="chart-total"><?= $chart['total'] ?></span> <?= htmlspecialchars($chart['unit']) ?></div>
-                </div>
-            </div>
-            <div class="day-chart" role="img" aria-label="<?= htmlspecialchars($chart['title']) ?>"
-                data-unit="<?= htmlspecialchars($chart['unit']) ?>"
-                data-series="<?= htmlspecialchars(json_encode($chart['points']), ENT_QUOTES) ?>"></div>
-        </div>
-    <?php endforeach; ?>
-</div>
-
-<div class="two-col">
+<div class="two-col recent-lists">
     <div class="card fade-up d1">
         <div class="card-head">
             <div>
                 <div class="card-title"><?= $textbotlang['panel']['dashRecentOrders'] ?></div>
                 <div class="card-subtitle"><?= count($recentInvoices) ?> <?= $textbotlang['panel']['dashRecentItem'] ?></div>
             </div>
-            <a href="invoice.php" class="btn-link" style="font-size:.78rem"><?= $textbotlang['panel']['dashViewAll'] ?></a>
+            <a href="invoice.php" class="btn-link" style="font-size:.78rem"><?= $viewText['all'] ?></a>
         </div>
         <div class="tbl-wrap">
             <table class="tbl-sm">
@@ -199,7 +194,7 @@ include __DIR__ . '/inc/layout_head.php';
                             [$tagClass, $label] = $statusMap[$inv['Status'] ?? ''] ?? ['tag-plain', $inv['Status'] ?? '—'];
                             ?>
                             <tr>
-                                <td class="cm cf"><?= htmlspecialchars($inv['id_user'] ?? '—') ?></td>
+                                <td class="cm cf"><a class="customer-link" href="user.php?id=<?= (int) $inv['id_user'] ?>"><?= htmlspecialchars($inv['id_user'] ?? '—') ?></a></td>
                                 <td class="cs"
                                     style="max-width:150px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
                                     <?= htmlspecialchars(trunc($inv['name_product'] ?? '—', 20)) ?>
@@ -207,7 +202,7 @@ include __DIR__ . '/inc/layout_head.php';
                                 <td class="cn" style="white-space:nowrap">
                                     <?= number_format((int) ($inv['price_product'] ?? 0)) ?> <span class="cf"><?= $textbotlang['panel']['dashTomanShort'] ?></span>
                                 </td>
-                                <td><span class="tag <?= $tagClass ?>"><?= $label ?></span></td>
+                                <td><span class="tag <?= $tagClass ?>"><?= htmlspecialchars($label) ?></span></td>
                             </tr>
                         <?php endforeach; endif; ?>
                 </tbody>
@@ -221,7 +216,7 @@ include __DIR__ . '/inc/layout_head.php';
                 <div class="card-title"><?= $textbotlang['panel']['dashRecentUsers'] ?></div>
                 <div class="card-subtitle"><?= count($recentUsers) ?> <?= $textbotlang['panel']['dashRecentItem2'] ?></div>
             </div>
-            <a href="users.php" class="btn-link" style="font-size:.78rem"><?= $textbotlang['panel']['dashViewAll2'] ?></a>
+            <a href="users.php" class="btn-link" style="font-size:.78rem"><?= $viewText['all'] ?></a>
         </div>
         <div class="tbl-wrap">
             <table class="tbl-sm">
@@ -254,7 +249,7 @@ include __DIR__ . '/inc/layout_head.php';
                                 $uname = '';
                             ?>
                             <tr>
-                                <td class="cm cf"><?= htmlspecialchars($u['id']) ?></td>
+                                <td class="cm cf"><a class="customer-link" href="user.php?id=<?= (int) $u['id'] ?>"><?= htmlspecialchars($u['id'] ?? '—') ?></a></td>
                                 <td>
                                     <?php if ($name): ?>
                                         <span class="cs"><?= htmlspecialchars(trunc($name, 14)) ?></span>

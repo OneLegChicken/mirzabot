@@ -1,24 +1,16 @@
 <?php
 require_once __DIR__ . '/inc/config.php';
 require_auth('moderate');
-csrf_check_get();
-
-$action = $_GET['action'] ?? '';
-$id     = (int)($_GET['id'] ?? 0);
-
-$allowed_back = ['users.php', 'user.php'];
-$rawBack = $_GET['back'] ?? '';
-$back = 'users.php'; 
-foreach ($allowed_back as $allowed) {
-    if (strpos($rawBack, $allowed) === 0) {
-        
-        $base = explode('?', $rawBack)[0];
-        $back = $base . ($id ? "?id=$id" : '');
-        break;
-    }
+require_once __DIR__ . '/inc/workspace.php';
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    header('Allow: POST');
+    http_response_code(405);
+    exit;
 }
-
-if ($rawBack === 'users.php') $back = 'users.php';
+csrf_check_post();
+$action = $_POST['action'] ?? '';
+$id = (int) ($_POST['id'] ?? 0);
+$back = directoryUrl(directoryState($_POST), ($_POST['back'] ?? '') === 'profile' ? $id : null);
 
 if (!$id) {
     flash('error', $textbotlang['panel']['userActionInvalidUserId']);
@@ -36,7 +28,7 @@ switch ($action) {
         if ($user['User_Status'] === 'block') {
             flash('warning', $textbotlang['panel']['userActionUserAlreadyBlocked']);
         } else {
-            update("user", "User_Status", "block", "id", $id);
+            db_query($pdo, 'UPDATE user SET User_Status=? WHERE id=?', ['block', $id]);
             flash('success', sprintf($textbotlang['panel']['userActionUserBlockedSuccess'], $id));
             panelAudit('customer.' . $action, 'success', (string) $id);
         }
@@ -46,7 +38,7 @@ switch ($action) {
         if ($user['User_Status'] !== 'block') {
             flash('warning', $textbotlang['panel']['userActionUserIsActive']);
         } else {
-            update("user", "User_Status", "active", "id", $id);
+            db_query($pdo, 'UPDATE user SET User_Status=? WHERE id=?', ['active', $id]);
             flash('success', sprintf($textbotlang['panel']['userActionUserUnblockedSuccess'], $id));
             panelAudit('customer.' . $action, 'success', (string) $id);
         }

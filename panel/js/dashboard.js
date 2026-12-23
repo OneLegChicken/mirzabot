@@ -30,6 +30,7 @@
     };
 
     var draw = function (box) {
+        if (box.hidden) return;
         var points = JSON.parse(box.dataset.series || '[]');
         var unit = box.dataset.unit || '';
         var gradientId = box.dataset.gradientId || (box.dataset.gradientId = 'dayChartFill' + chartIndex++);
@@ -55,7 +56,7 @@
             make('line', { class: 'grid-line', x1: pad.left, x2: width - pad.right, y1: y(tickValue), y2: y(tickValue) }, svg);
             make('text', { class: 'axis-text', x: pad.left - 6, y: y(tickValue) + 3, 'text-anchor': 'end' }, svg).textContent = compact(tickValue);
         }
-        [0, 1, 2, 3, 4].map(function (part) { return Math.round(part * (points.length - 1) / 4); }).filter(function (i, pos, list) { return list.indexOf(i) === pos; }).forEach(function (i) {
+        (width < 380 ? [0, 2, 4] : [0, 1, 2, 3, 4]).map(function (part) { return Math.round(part * (points.length - 1) / 4); }).filter(function (i, pos, list) { return list.indexOf(i) === pos; }).forEach(function (i) {
             var anchor = i === 0 ? 'start' : (i === points.length - 1 ? 'end' : 'middle');
             make('text', { class: 'axis-text', x: x(i), y: height - 6, 'text-anchor': anchor }, svg).textContent = points[i].d;
         });
@@ -108,11 +109,24 @@
     var boxes = document.querySelectorAll('.day-chart');
     var totals = document.querySelectorAll('.chart-total');
     var grid = document.querySelector('.chart-grid');
-    boxes.forEach(draw);
+    var switches = document.querySelectorAll('.metric-switch button');
+    function activate(index) {
+        boxes.forEach(function (box, i) {
+            box.hidden = i !== index;
+            switches[i].setAttribute('aria-pressed', String(i === index));
+        });
+        draw(boxes[index]);
+    }
+    switches.forEach(function (button, i) {
+        button.addEventListener('click', function () { activate(i); });
+    });
+    activate(0);
 
     document.querySelectorAll('.range-tabs a').forEach(function (link) {
         link.addEventListener('click', function (event) {
+            if (event.ctrlKey || event.metaKey || event.shiftKey) return;
             event.preventDefault();
+            event.stopPropagation();
             if (link.classList.contains('active') || grid.classList.contains('loading')) return;
             var url = new URL(link.href);
             url.hash = '';
@@ -128,8 +142,10 @@
                     });
                     document.querySelectorAll('.range-tabs a.active').forEach(function (active) {
                         active.classList.remove('active');
+                        active.removeAttribute('aria-current');
                     });
                     link.classList.add('active');
+                    link.setAttribute('aria-current', 'true');
                     url.searchParams.delete('ajax');
                     history.replaceState(null, '', url.pathname + url.search);
                 })

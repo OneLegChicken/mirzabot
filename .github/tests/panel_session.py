@@ -3,6 +3,7 @@ import base64
 from contextlib import closing
 import hmac
 import http.client
+import json
 import sqlite3
 import os
 import re
@@ -60,6 +61,25 @@ def exercise(port, password):
     authenticated = cookie
     status, _, next_token = visit("protected.php")
     assert status == 200 and re.fullmatch("[a-f0-9]{64}", next_token) and next_token != token
+    status, _, overview = visit("index.php")
+    assert status == 200 and 'class="metric-switch"' in overview and 'user.php?id=99' in overview
+    series = json.loads(visit("index.php?ajax=1&range=week")[2])
+    assert len(series) == 4 and len(series[0]["points"]) == 7 and series[0]["total"] == "25,000"
+    directory = "users.php?q=sky&sort=rich&status=active"
+    listing = visit(directory)[2]
+    assert 'class="customer-control"' in listing and 'user.php?id=99&amp;q=sky' in listing
+    profile = visit("user.php?id=99&q=sky&sort=rich")[2]
+    assert 'id="paneActivity"' in profile and 'class="activity-row"' in profile
+    assert 'class="customer-control"' in profile and 'id="addModal"' in profile
+    assert 'href="users.php?q=sky&amp;sort=rich"' in profile
+    assert visit("user_action.php")[0] == 405
+    moderation = {"id": 99, "action": "block", "q": "sky", "sort": "rich"}
+    assert visit("user_action.php", moderation)[0] == 403
+    moderation["_csrf"] = next_token
+    status, response, _ = visit("user_action.php", moderation)
+    assert status == 302 and response["Location"] == "users.php?q=sky&sort=rich"
+    assert 'class="customer-control"' not in visit(directory)[2]
+    assert visit("user_action.php", dict(moderation, action="unblock"))[0] == 302
     assert visit("logout.php")[0] == 405
     assert visit("logout.php", {"_csrf": "bad"})[0] == 403
     assert visit("logout.php", {"_csrf": next_token})[0] == 302 and cookie != authenticated
@@ -169,6 +189,11 @@ def exercise(port, password):
         return visit("user.php?id=99", {"action": "add_balance", "amount": "1500",
                                          "_csrf": visit("protected.php")[2]})[0]
     assert credit() == 403
+    read_only_profile = visit("user.php?id=99")[2]
+    assert 'id="paneActivity"' in read_only_profile and 'id="addModal"' not in read_only_profile
+    assert 'class="customer-control"' not in read_only_profile
+    assert 'class="customer-control"' not in visit("users.php")[2]
+    assert visit("user_action.php", moderation)[0] == 403
     assert grant(["records", "credit"]) == 302
     login()
     assert credit() == 302
@@ -192,7 +217,7 @@ def exercise(port, password):
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
     shutil.copytree(root / "panel", work / "panel")
-    for name in ["lang/fa.php", "legal.php", "function.php", "payment_delivery.php", "telegram_webhook.php"]:
+    for name in ["lang/fa.php", "lang/en.php", "lang/ru.php", "lang/zh.php", "legal.php", "function.php", "payment_delivery.php", "telegram_webhook.php"]:
         (work / name).parent.mkdir(exist_ok=True, parents=True)
         shutil.copyfile(root / name, work / name)
     (work / "vendor").mkdir()
@@ -204,7 +229,13 @@ $first = !file_exists(__DIR__ . '/fixture.db');
 $pdo = new PDO('sqlite:' . __DIR__ . '/fixture.db');
 if ($first) {
 $pdo->exec('CREATE TABLE admin (id_admin INT, username TEXT, password TEXT, rule TEXT);
- CREATE TABLE user (id INT, lang TEXT, Balance INT); INSERT INTO user VALUES (99, NULL, 0); CREATE TABLE config (scope TEXT, name TEXT, value TEXT)');
+ CREATE TABLE user (id INT, lang TEXT, Balance INT, register INT, username TEXT, namecustom TEXT,
+     number TEXT, agent TEXT, User_Status TEXT, affiliates INT, score INT);
+ CREATE TABLE invoice (id_user INT, Status TEXT, name_product TEXT, price_product INT, time_sell INT);
+ CREATE TABLE payment_report (id_user INT, payment_Status TEXT, price INT, time TEXT);
+ INSERT INTO user (id, Balance) VALUES (99, 0); CREATE TABLE config (scope TEXT, name TEXT, value TEXT)');
+$pdo->exec("UPDATE user SET username='sky', User_Status='active', agent='f' WHERE id=99");
+$pdo->exec("INSERT INTO invoice VALUES (99,'active','Monthly',25000," . time() . ")");
 $pdo->prepare("INSERT INTO admin VALUES (2,'staff',?,'administrator')")
     ->execute([password_hash(getenv('FIXTURE_PASSWORD'), PASSWORD_BCRYPT, ["cost"=>4])]);
 $pdo->prepare("INSERT INTO admin VALUES (1,'fixture',?,'administrator')")

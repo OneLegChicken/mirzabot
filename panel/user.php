@@ -2,7 +2,9 @@
 require_once __DIR__ . '/inc/config.php';
 require_once __DIR__ . '/inc/icons.php';
 require_auth('records');
+require_once __DIR__ . '/inc/workspace.php';
 
+$state = directoryState($_GET);
 $id = (int) ($_GET['id'] ?? 0);
 if (!$id) {
     header('Location: users.php');
@@ -47,7 +49,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 
-    header("Location: user.php?id=$id");
+    header('Location: ' . directoryUrl($state, $id));
     exit;
 }
 
@@ -85,7 +87,7 @@ if ($fullName === 'none')
 $username = $user['username'] ?? '';
 if ($username === 'none')
     $username = '';
-$initials = mb_strtoupper(mb_substr($fullName ?: ($username ?: 'U'), 0, 1, 'UTF-8'), 'UTF-8');
+$customerInitials = mb_strtoupper(mb_substr($fullName ?: ($username ?: 'U'), 0, 1, 'UTF-8'), 'UTF-8');
 
 $pageTitle = $fullName ?: ($username ? '@' . $username : $textbotlang['panel']['userNumberPrefix'] . $id);
 $activeNav = 'users';
@@ -95,7 +97,7 @@ include __DIR__ . '/inc/layout_head.php';
 
 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:8px"
     class="fade-up">
-    <a href="users.php" class="btn btn-ghost btn-sm"><?= icon('arrow-left', 14) ?> <?= $textbotlang['panel']['userProfileHeading'] ?></a>
+    <a href="<?= htmlspecialchars(directoryUrl($state)) ?>" class="btn btn-ghost btn-sm"><?= icon('arrow-left', 14) ?> <?= $textbotlang['panel']['userProfileHeading'] ?></a>
     <?php if ($username): ?>
         <a href="https://t.me/<?= htmlspecialchars($username) ?>" target="_blank" rel="noopener"
             class="btn btn-ghost btn-sm">
@@ -104,6 +106,22 @@ include __DIR__ . '/inc/layout_head.php';
     <?php endif; ?>
 </div>
 
+<div class="profile-heading">
+  <span class="monogram"><?= htmlspecialchars($customerInitials) ?></span>
+  <div><h2><?= htmlspecialchars($pageTitle) ?></h2><small dir="ltr">#<?= $id ?> <?= $username ? ' · @'.htmlspecialchars($username) : '' ?></small></div>
+  <span class="tag <?= $isBlocked ? 'tag-no' : 'tag-ok' ?>"><?= $ui[$isBlocked ? 'userStatusBlocked' : 'userStatusActive'] ?></span>
+  <?php if (panelCan('credit') || panelCan('groups') || panelCan('moderate')): ?>
+    <div class="customer-tools">
+      <?php if (panelCan('credit')): ?>
+        <button class="btn btn-primary btn-sm" onclick="openModal('addModal')"><?= icon('plus', 13) ?> <?= $ui['userColAmount'] ?></button>
+      <?php endif; ?>
+      <?php if (panelCan('groups')): ?>
+        <button class="btn btn-ghost btn-sm" onclick="openModal('roleModal')"><?= icon('users', 13) ?> <?= $ui['userColMethod'] ?></button>
+      <?php endif; ?>
+      <?php customerControl($id, $isBlocked, $state, true); ?>
+    </div>
+  <?php endif; ?>
+</div>
 <div class="stats u-stats fade-up" style="margin-bottom:18px">
     <div class="stat fade-up">
         <div class="stat-label"><?= $textbotlang['panel']['userIdLabel'] ?></div>
@@ -136,22 +154,6 @@ include __DIR__ . '/inc/layout_head.php';
     <div class="u-sidebar" style="display:flex;flex-direction:column;gap:12px">
 
         <div class="card fade-up">
-            <div class="profile-head">
-                <div class="profile-avatar"><?= htmlspecialchars($initials) ?></div>
-                <div class="profile-name"><?= htmlspecialchars($fullName ?: $textbotlang['panel']['userNoName']) ?></div>
-                <?php if ($username): ?>
-                    <div class="profile-handle">@<?= htmlspecialchars($username) ?></div>
-                <?php endif; ?>
-                <div style="margin-top:10px;display:flex;gap:6px;justify-content:center;flex-wrap:wrap">
-                    <span class="tag <?= $isBlocked ? 'tag-no' : 'tag-ok' ?>">
-                        <?= $isBlocked ? $textbotlang['panel']['userStatusBlocked'] : $textbotlang['panel']['userStatusActive'] ?>
-                    </span>
-                    <span class="tag <?= user_role_tag($agent) ?>">
-                        <?= user_role_label($agent) ?>
-                    </span>
-                </div>
-            </div>
-
             <div class="kv-list">
                 <div class="kv">
                     <span class="kv-key"><?= $textbotlang['panel']['userAddBalanceTitle'] ?></span>
@@ -228,40 +230,6 @@ include __DIR__ . '/inc/layout_head.php';
             </div>
         </div>
 
-        <?php if (panelCan('credit') || panelCan('groups') || panelCan('moderate')): ?>
-        <div class="card fade-up d1">
-            <div class="card-head">
-                <div class="card-title"><?= $textbotlang['panel']['userNoServiceForUser'] ?></div>
-            </div>
-            <div style="padding:12px;display:flex;flex-direction:column;gap:6px">
-                <?php if (panelCan('credit')): ?>
-                <button class="btn btn-primary btn-sm" style="justify-content:center" onclick="openModal('addModal')">
-                    <?= icon('plus', 13) ?> <?= $textbotlang['panel']['userColAmount'] ?>
-                </button>
-                <?php endif; ?>
-                <?php if (panelCan('groups')): ?>
-                <button class="btn btn-ghost btn-sm" style="justify-content:center" onclick="openModal('roleModal')">
-                    <?= icon('users', 13) ?> <?= $textbotlang['panel']['userColMethod'] ?>
-                </button>
-                <?php endif; ?>
-                <div style="height:1px;background:var(--bd);margin:2px 0"></div>
-                <?php if (panelCan('moderate')): ?>
-<?php if ($isBlocked): ?>
-                    <a href="user_action.php?action=unblock&id=<?= $id ?>&_csrf=<?= csrf_token() ?>&back=user.php"
-                        class="btn btn-ok btn-sm" style="justify-content:center" data-confirm="<?= htmlspecialchars($textbotlang['panel']['userConfirmUnblockUser']) ?>">
-                        <?= icon('check', 13) ?> <?= $textbotlang['panel']['userColDate'] ?>
-                    </a>
-                <?php else: ?>
-                    <a href="user_action.php?action=block&id=<?= $id ?>&_csrf=<?= csrf_token() ?>&back=user.php"
-                        class="btn btn-no btn-sm" style="justify-content:center" data-confirm="<?= htmlspecialchars($textbotlang['panel']['userConfirmBlockUser']) ?>">
-                        <?= icon('block', 13) ?> <?= $textbotlang['panel']['userNoTransactionForUser'] ?>
-                    </a>
-                <?php endif; ?>
-<?php endif; ?>
-            </div>
-        </div>
-
-        <?php endif; ?>
     </div>
 
     <div class="u-main-col" style="display:flex;flex-direction:column;gap:16px">
@@ -269,7 +237,10 @@ include __DIR__ . '/inc/layout_head.php';
         <div class="card fade-up">
             <div class="card-head">
                 <div class="u-tab-bar" style="display:flex;gap:4px;background:var(--sf2);border-radius:7px;padding:3px">
-                    <button class="btn btn-sm" id="tabOrders" onclick="switchTab('orders')"
+                    <button type="button" class="btn btn-sm" id="tabActivity" onclick="switchTab('activity')">
+                        <?= $viewText['summary'] ?>
+                    </button>
+                    <button class="btn btn-sm" id="tabOrders"  onclick="switchTab('orders')"
                         style="background:var(--ac);color:var(--btn-ac-text, #fff);border-radius:5px;font-size:.75rem">
                         <?= $textbotlang['panel']['userColProduct'] ?>
                     </button>
@@ -288,9 +259,44 @@ include __DIR__ . '/inc/layout_head.php';
                         </button>
                     <?php endif; ?>
                 </div>
-                <a href="invoice.php?q=<?= urlencode($id) ?>" class="btn-link" style="font-size:.75rem"><?= $textbotlang['panel']['userColTrackingCode'] ?></a>
+                <a href="invoice.php?q=<?= urlencode($id) ?>" id="history-link" class="customer-link" style="font-size:.78rem"><?= $viewText['all'] ?></a>
             </div>
 
+            <?php
+            $activity = [];
+            foreach ($invoices as $order) {
+                $activity[] = [(int) $order['time_sell'], 'invoice', $order['name_product'] ?? '',
+                    $order['price_product'] ?? 0, $order['Status'] ?? ''];
+            }
+            foreach ($payments as $payment) {
+                $when = $payment['time'] ?? '';
+                $activity[] = [is_numeric($when) ? (int) $when : (strtotime($when) ?: 0), 'card',
+                    $payment['Payment_Method'] ?? '', $payment['price'] ?? 0, $payment['payment_Status'] ?? ''];
+            }
+            usort($activity, static fn($a,$b) => $b[0] <=> $a[0]);
+            $activityStates = [
+                'active'=>'dashStatusActive', 'paid'=>'userStatusSuccess', 'success'=>'userStatusSuccess',
+                'waiting'=>'dashStatusWaiting', 'pending'=>'dashStatusWaiting', 'unpaid'=>'invoiceStatusUnpaid',
+                'end_of_time'=>'dashStatusExpired', 'expire'=>'dashStatusExpired', 'reject'=>'userStatusRejected',
+                'end_of_volume'=>'dashStatusVolumeFinished', 'sendedwarn'=>'dashStatusWarning',
+                'send_on_hold'=>'dashStatusWaiting'
+            ];
+            ?>
+            <div id="paneActivity" hidden>
+              <?php if (!$activity): ?><div class="empty"><?= $viewText['none'] ?></div><?php endif; ?>
+              <?php foreach (array_slice($activity, 0, 12) as [$when,$symbol,$description,$value,$result]):
+                  $labelKey = $activityStates[strtolower($result)] ?? null;
+              ?>
+                <div class="activity-row">
+                  <span class="monogram"><?= icon($symbol, 17) ?></span>
+                  <div><strong><?= $ui[$symbol === 'invoice' ? 'userColProduct' : 'userColPrice'] ?></strong>
+                    <small><?= htmlspecialchars($description) ?></small></div>
+                  <div><strong><?= number_format((int) $value) ?> <?= $ui['dashTomanShort'] ?></strong>
+                    <small><?= htmlspecialchars($labelKey ? $ui[$labelKey] : $result) ?></small></div>
+                  <time dir="ltr"><?= safe_date($when, 'Y/m/d H:i') ?></time>
+                </div>
+              <?php endforeach; ?>
+            </div>
             <div id="paneOrders">
                 <div class="tbl-wrap">
                     <table class="tbl-lg">
@@ -336,7 +342,7 @@ include __DIR__ . '/inc/layout_head.php';
                                         <td class="cf" style="white-space:nowrap">
                                             <?= safe_date($inv['time_sell'] ?? null, 'Y/m/d') ?>
                                         </td>
-                                        <td><span class="tag <?= $tagClass ?>"><?= $label ?></span></td>
+                                        <td><span class="tag <?= $tagClass ?>"><?= htmlspecialchars($label) ?></span></td>
                                     </tr>
                                 <?php endforeach; endif; ?>
                         </tbody>
@@ -400,7 +406,7 @@ include __DIR__ . '/inc/layout_head.php';
                                         <td class="cf" style="white-space:nowrap">
                                             <?= safe_date($p['time'] ?? null, 'Y/m/d H:i') ?>
                                         </td>
-                                        <td><span class="tag <?= $tagClass ?>"><?= $label ?></span></td>
+                                        <td><span class="tag <?= $tagClass ?>"><?= htmlspecialchars($label) ?></span></td>
                                     </tr>
                                 <?php endforeach; endif; ?>
                         </tbody>
@@ -528,6 +534,7 @@ include __DIR__ . '/inc/layout_head.php';
 </div>
 
 <?php endif; ?>
+<script src="js/users.js?v=<?= filemtime(__DIR__ . '/js/users.js') ?>"></script>
 <script src="js/profile.js?v=<?= filemtime(__DIR__ . '/js/profile.js') ?>"></script>
 
 <?php include __DIR__ . '/inc/layout_foot.php'; ?>

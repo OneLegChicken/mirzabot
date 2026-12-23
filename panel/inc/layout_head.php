@@ -11,13 +11,16 @@ $initials = mb_strtoupper(mb_substr($currentUser, 0, 1, 'UTF-8'), 'UTF-8');
 
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#0F172A" id="mtc">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title><?= $textbotlang['panel']['layoutBrandName'] ?></title>
   <link rel="stylesheet" href="css/<?= $panelLang === 'fa' ? 'style' : 'style-ltr' ?>.css?v=<?= filemtime(__DIR__ . '/../css/' . ($panelLang === 'fa' ? 'style' : 'style-ltr') . '.css') ?>">
+  <?php if (isset($viewText)): ?>
+    <link rel="stylesheet" href="css/workspace.css?v=<?= filemtime(__DIR__ . '/../css/workspace.css') ?>">
+  <?php endif; ?>
   <script nonce="<?= $panelNonce ?>">
     (function () {
       var t = localStorage.getItem('panel-theme') || 'navy';

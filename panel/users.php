@@ -2,13 +2,20 @@
 require_once __DIR__ . '/inc/config.php';
 require_once __DIR__ . '/inc/icons.php';
 require_auth('records');
+require_once __DIR__ . '/inc/workspace.php';
 
-$search = trim($_GET['q'] ?? '');
-$status = $_GET['status'] ?? '';
-$role = $_GET['role'] ?? '';
-$page = max(1, (int) ($_GET['page'] ?? 1));
+$state = directoryState($_GET);
+$search = $state['q'] ?? '';
+$status = $state['status'] ?? '';
+$role = $state['role'] ?? '';
+$sort = $state['sort'] ?? 'recent';
+$order = [
+    'recent'=>'CAST(register AS UNSIGNED) DESC', 'oldest'=>'CAST(register AS UNSIGNED) ASC',
+    'rich'=>'CAST(Balance AS SIGNED) DESC', 'low'=>'CAST(Balance AS SIGNED) ASC',
+];
+$page = $state['page'] ?? 1;
 $perPage = 25;
-$offset = ($page - 1) * $perPage;
+$incomplete = false;
 
 $where = [];
 $params = [];
@@ -32,8 +39,12 @@ $whereSQL = $where ? 'WHERE ' . implode(' AND ', $where) : '';
 
 try {
     $total = db_count($pdo, "SELECT COUNT(*) FROM user $whereSQL", $params);
-    $users = db_fetchAll($pdo, "SELECT * FROM user $whereSQL ORDER BY register DESC LIMIT $perPage OFFSET $offset", $params);
+    $page = min($page, max(1, (int) ceil($total / $perPage)));
+    $state['page'] = $page;
+    $offset = ($page - 1) * $perPage;
+    $users = db_fetchAll($pdo, "SELECT * FROM user $whereSQL ORDER BY {$order[$sort]}, id DESC LIMIT $perPage OFFSET $offset", $params);
 } catch (Exception $e) {
+    $incomplete = true;
     $total = 0;
     $users = [];
     error_log('users.php: ' . $e->getMessage());
@@ -41,175 +52,107 @@ try {
 
 $totalPages = max(1, (int) ceil($total / $perPage));
 
-$blockedCount = 0;
-$agentCount = 0;
-$agentAdvCount = 0;
-
+$counts = [];
 try {
-    $blockedCount = db_count($pdo, "SELECT COUNT(*) FROM user WHERE User_Status='block'");
-    $agentCount = db_count($pdo, "SELECT COUNT(*) FROM user WHERE agent='n'");
-    $agentAdvCount = db_count($pdo, "SELECT COUNT(*) FROM user WHERE agent='n2'");
+    $counts = db_fetch($pdo, "SELECT COUNT(*) AS everyone,
+        SUM(CASE WHEN User_Status='block' THEN 1 ELSE 0 END) AS blocked,
+        SUM(CASE WHEN agent='n' THEN 1 ELSE 0 END) AS agents,
+        SUM(CASE WHEN agent='n2' THEN 1 ELSE 0 END) AS advanced FROM user");
 } catch (Exception $e) {
+    $incomplete = true;
 }
 
-$pageTitle = $textbotlang['panel']['usersTitle'];
-$pageLede = $textbotlang['panel']['usersSubtitle'];
+$pageTitle = $ui['usersTitle'];
 $activeNav = 'users';
+$showPageHead = false;
 include __DIR__ . '/inc/layout_head.php';
 ?>
-
-<div class="card fade-up">
-    <div class="toolbar">
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-            <div class="toolbar-title"><?= $textbotlang['panel']['usersHeading'] ?> <small>(<?= number_format($total) ?>)</small></div>
-
-            <?php if ($blockedCount > 0): ?>
-                <a href="?status=block" class="tag tag-no" style="cursor:pointer"><?= $blockedCount ?> <?= $textbotlang['panel']['usersColId'] ?></a>
-            <?php endif; ?>
-            <?php if ($agentCount > 0): ?>
-                <a href="?role=n" class="tag tag-info" style="cursor:pointer"><?= $agentCount ?> <?= $textbotlang['panel']['usersColName'] ?></a>
-            <?php endif; ?>
-            <?php if ($agentAdvCount > 0): ?>
-                <a href="?role=n2" class="tag tag-warn" style="cursor:pointer"><?= $agentAdvCount ?> <?= $textbotlang['panel']['usersColUsername'] ?></a>
-            <?php endif; ?>
-        </div>
-
-        <form method="GET" id="usersForm" class="toolbar-end">
-            <select name="status" class="select" style="width:auto"
-                onchange="document.getElementById('usersForm').submit()">
-                <option value=""><?= $textbotlang['panel']['usersColBalance'] ?></option>
-                <option value="active" <?= $status === 'active' ? 'selected' : '' ?>><?= $textbotlang['panel']['usersColGroup'] ?></option>
-                <option value="block" <?= $status === 'block' ? 'selected' : '' ?>><?= $textbotlang['panel']['usersColStatus'] ?></option>
-            </select>
-
-            <select name="role" class="select" style="width:auto"
-                onchange="document.getElementById('usersForm').submit()">
-                <option value=""><?= $textbotlang['panel']['usersColActions'] ?></option>
-                <option value="f" <?= $role === 'f' ? 'selected' : '' ?>><?= $textbotlang['panel']['usersColJoinDate'] ?></option>
-                <option value="n" <?= $role === 'n' ? 'selected' : '' ?>><?= $textbotlang['panel']['usersColPhone'] ?></option>
-                <option value="n2" <?= $role === 'n2' ? 'selected' : '' ?>><?= $textbotlang['panel']['usersColCustomName'] ?></option>
-            </select>
-
-            <div class="search-box" style="min-width:260px">
-                <?= icon('search', 15) ?>
-                <input type="text" name="q" placeholder="<?= $textbotlang['panel']['usersSearchUserPlaceholder'] ?>"
-                    value="<?= htmlspecialchars($search) ?>" autocomplete="off">
-                <button type="button" class="search-clear">✕</button>
-                <button type="submit" class="search-btn"><?= $textbotlang['panel']['usersAllGroups'] ?></button>
-            </div>
-
-            <?php if ($search || $status || $role): ?>
-                <a href="users.php" class="btn-link" style="font-size:.78rem;white-space:nowrap"><?= $textbotlang['panel']['usersAllStatuses'] ?></a>
-            <?php endif; ?>
-        </form>
-    </div>
-
-    <div class="tbl-wrap">
-        <table class="tbl-xl">
-            <thead>
-                <tr>
-                    <th style="width:36px">#</th>
-                    <th><?= $textbotlang['panel']['usersSearchBtn'] ?></th>
-                    <th><?= $textbotlang['panel']['usersClearBtn'] ?></th>
-                    <th><?= $textbotlang['panel']['usersGroupFreeUser'] ?></th>
-                    <th><?= $textbotlang['panel']['usersGroupNormalAgent'] ?></th>
-                    <th><?= $textbotlang['panel']['usersGroupAdvancedAgent'] ?></th>
-                    <th><?= $textbotlang['panel']['usersStatusActiveFilter'] ?></th>
-                    <th><?= $textbotlang['panel']['usersStatusBlockedFilter'] ?></th>
-                    <th><?= $textbotlang['panel']['usersPaginationPrev'] ?></th>
-                    <th style="width:72px"></th>
-                </tr>
-            </thead>
-            <tbody>
-                <?php if (empty($users)): ?>
-                    <tr>
-                        <td colspan="10">
-                            <div class="empty">
-                                <svg class="ill" viewBox="0 0 200 160" fill="none">
-                                    <circle cx="100" cy="60" r="40" fill="var(--sf3)" />
-                                    <circle cx="100" cy="47" r="18" fill="var(--bds)" />
-                                    <path d="M62 105 Q100 88 138 105" stroke="var(--bds)" stroke-width="8"
-                                        stroke-linecap="round" fill="none" />
-                                </svg>
-                                <p><?= $search ? $textbotlang['panel']['usersNoResultFound'] : $textbotlang['panel']['usersNoUserYet'] ?></p>
-                            </div>
-                        </td>
-                    </tr>
-                <?php else:
-                    $i = $offset + 1;
-                    foreach ($users as $u):
-                        $agent = $u['agent'] ?? 'f';
-                        $isBlocked = ($u['User_Status'] ?? '') === 'block';
-                        $name = $u['namecustom'] ?? '';
-                        if ($name === 'none')
-                            $name = '';
-                        $uname = $u['username'] ?? '';
-                        if ($uname === 'none')
-                            $uname = '';
-                        ?>
-                        <tr>
-                            <td class="cf"><?= $i++ ?></td>
-                            <td class="cm"><?= htmlspecialchars($u['id']) ?></td>
-                            <td>
-                                <?php if ($uname): ?>
-                                    <span class="cm" style="color:var(--ac)">@<?= htmlspecialchars($uname) ?></span>
-                                <?php else: ?>
-                                    <span class="cf">—</span>
-                                <?php endif; ?>
-                            </td>
-                            <td class="cs"><?= $name ? htmlspecialchars(trunc($name, 20)) : '<span class="cf">—</span>' ?></td>
-                            <td class="cm cf">
-                                <?= (!empty($u['number']) && $u['number'] !== 'none') ? htmlspecialchars($u['number']) : '—' ?>
-                            </td>
-                            <td class="cn cs" style="white-space:nowrap">
-                                <?= number_format((int) ($u['Balance'] ?? 0)) ?> <span class="cf"><?= $textbotlang['panel']['usersPaginationNext'] ?></span>
-                            </td>
-                            <td class="cn">
-                                <?= (int) ($u['score'] ?? 0) > 0
-                                    ? '<span style="color:var(--warn)">⭐ ' . number_format((int) ($u['score'] ?? 0)) . '</span>'
-                                    : '<span class="cf">—</span>' ?>
-                            </td>
-                            <td class="cf"><?= safe_date($u['register'] ?? null) ?></td>
-                            <td>
-                                <?php if ($isBlocked): ?>
-                                    <span class="tag tag-no"><?= $textbotlang['panel']['usersTotalCountLabel'] ?></span>
-                                <?php else: ?>
-                                    <span class="tag <?= user_role_tag($agent) ?>">
-                                        <?= user_role_label($agent) ?>
-                                    </span>
-                                <?php endif; ?>
-                            </td>
-                            <td>
-                                <div style="display:flex;gap:4px">
-                                    <a href="user.php?id=<?= (int) $u['id'] ?>" class="btn btn-ghost btn-sm btn-icon"
-                                        title="<?= htmlspecialchars($textbotlang['panel']['usersViewBtn']) ?>">
-                                        <?= icon('eye', 14) ?>
-                                    </a>
-                                    <?php if (panelCan('moderate')): ?>
-<?php if ($isBlocked): ?>
-                                        <a href="user_action.php?action=unblock&id=<?= (int) $u['id'] ?>&_csrf=<?= csrf_token() ?>&back=users.php"
-                                            class="btn btn-ok btn-sm btn-icon" title="<?= htmlspecialchars($textbotlang['panel']['usersUnblockBtn']) ?>"
-                                            data-confirm="<?= htmlspecialchars(sprintf($textbotlang['panel']['usersConfirmUnblockUser'], $name, $u['id'])) ?>">
-                                            <?= icon('check', 13) ?>
-                                        </a>
-                                    <?php else: ?>
-                                        <a href="user_action.php?action=block&id=<?= (int) $u['id'] ?>&_csrf=<?= csrf_token() ?>&back=users.php"
-                                            class="btn btn-no btn-sm btn-icon" title="<?= htmlspecialchars($textbotlang['panel']['usersBlockBtn']) ?>"
-                                            data-confirm="<?= htmlspecialchars(sprintf($textbotlang['panel']['usersConfirmBlockUser'], $name, $u['id'])) ?>">
-                                            <?= icon('block', 13) ?>
-                                        </a>
-                                    <?php endif; ?>
-<?php endif; ?>
-                                </div>
-                            </td>
-                        </tr>
-                    <?php endforeach; endif; ?>
-            </tbody>
-        </table>
-    </div>
-
-    <?php $pagerQuery = ['q' => $search, 'status' => $status, 'role' => $role]; $pagerLabel = $textbotlang['panel']['pagerUsers']; include __DIR__ . '/inc/pager.php'; ?>
-</div>
-
+<?php if ($incomplete): ?><p role="alert" class="notice notice-no"><?= $viewText['unavailable'] ?></p><?php endif; ?>
+<nav class="overview segments" aria-label="<?= $ui['usersTitle'] ?>">
+  <?php foreach ([
+    ['everyone','usersHeading','users',[]], ['blocked','usersColId','block',['status'=>'block']],
+    ['agents','usersColName','user',['role'=>'n']], ['advanced','usersColUsername','users',['role'=>'n2']]
+  ] as [$key,$label,$glyph,$segment]):
+    $selected = !$search && $status === ($segment['status'] ?? '') && $role === ($segment['role'] ?? '');
+  ?>
+    <a class="overview-item" href="<?= htmlspecialchars(directoryUrl($segment + ['sort'=>$sort])) ?>" <?= $selected ? 'aria-current="page"' : '' ?>>
+      <span><?= icon($glyph, 17) ?> <?= $ui[$label] ?></span>
+      <strong><?= number_format((int) ($counts[$key] ?? 0)) ?></strong>
+    </a>
+  <?php endforeach; ?>
+</nav>
+<section class="card directory">
+  <form method="get" class="directory-filters">
+    <label class="directory-search"><?= $ui['usersAllGroups'] ?>
+      <input type="search" class="input" name="q" value="<?= htmlspecialchars($search) ?>" maxlength="120"
+        placeholder="<?= htmlspecialchars($ui['usersSearchUserPlaceholder']) ?>" autocomplete="off">
+    </label>
+    <?php foreach ([
+        'status'=>[$ui['dashColStatus'], [''=>$ui['usersColBalance'],'active'=>$ui['usersColGroup'],'block'=>$ui['usersColStatus']]],
+        'role'=>[$ui['dashColGroup'], [''=>$ui['usersColActions'],'f'=>$ui['usersColJoinDate'],'n'=>$ui['usersColPhone'],'n2'=>$ui['usersColCustomName'],'all'=>user_role_label('all')]],
+        'sort'=>[$viewText['sort'], array_intersect_key($viewText, $order)]
+    ] as $key=>[$caption,$options]): ?>
+      <label><?= $caption ?>
+        <select name="<?= $key ?>" class="select">
+          <?php foreach ($options as $value=>$label): ?>
+            <option value="<?= $value ?>" <?= ($state[$key] ?? ($key === 'sort' ? 'recent' : '')) === $value ? 'selected' : '' ?>><?= htmlspecialchars($label) ?></option>
+          <?php endforeach; ?>
+        </select>
+      </label>
+    <?php endforeach; ?>
+    <button class="btn btn-primary"><?= icon('search',16) ?> <?= $ui['usersAllGroups'] ?></button>
+  </form>
+  <div class="directory-caption">
+    <h2><?= $ui['usersHeading'] ?> <span><?= number_format($total) ?></span></h2>
+    <?php if ($search !== '' || $role || $status || $sort !== 'recent'): ?>
+      <a class="customer-link" href="users.php"><?= $ui['usersAllStatuses'] ?></a>
+    <?php endif; ?>
+  </div>
+  <?php if (!$users): ?>
+    <div class="empty"><?= icon('search',28) ?><p><?= $search !== '' || $role || $status ? $ui['usersNoResultFound'] : $ui['usersNoUserYet'] ?></p></div>
+  <?php else: ?>
+    <table class="customer-table">
+      <thead><tr>
+        <?php foreach (['dashColUser','usersGroupNormalAgent','dashColBalance','usersStatusActiveFilter','usersStatusBlockedFilter','dashColGroup','dashColStatus'] as $label): ?>
+          <th scope="col"><?= $ui[$label] ?></th>
+        <?php endforeach; ?>
+        <th scope="col"><?= $ui['usersViewBtn'] ?></th>
+      </tr></thead>
+      <tbody>
+      <?php foreach ($users as $u):
+          $id = (int) $u['id'];
+          $url = htmlspecialchars(directoryUrl($state, $id));
+          $agent = $u['agent'] ?? 'f';
+          $blocked = ($u['User_Status'] ?? '') === 'block';
+          $name = ($u['namecustom'] ?? 'none') === 'none' ? '' : trim($u['namecustom']);
+          $handle = ($u['username'] ?? 'none') === 'none' ? '' : trim($u['username']);
+          $phone = ($u['number'] ?? 'none') === 'none' ? '—' : $u['number'];
+      ?>
+        <tr>
+          <td class="identity">
+            <a href="<?= $url ?>">
+              <span class="monogram"><?= htmlspecialchars(mb_strtoupper(mb_substr($name ?: $handle ?: '#',0,1))) ?></span>
+              <span><bdi><?= htmlspecialchars($name ?: ($handle ? '@'.$handle : '#'.$id)) ?></bdi>
+                <small dir="ltr"><?= $id ?> <?= $name && $handle ? ' · @'.htmlspecialchars($handle) : '' ?></small>
+              </span>
+            </a>
+          </td>
+          <td data-field="<?= $ui['usersGroupNormalAgent'] ?>"><bdi><?= htmlspecialchars($phone) ?></bdi></td>
+          <td data-field="<?= $ui['dashColBalance'] ?>"><strong><?= number_format((int) ($u['Balance'] ?? 0)) ?></strong> <?= $ui['usersPaginationNext'] ?></td>
+          <td data-field="<?= $ui['usersStatusActiveFilter'] ?>"><?= number_format((int) ($u['score'] ?? 0)) ?></td>
+          <td data-field="<?= $ui['usersStatusBlockedFilter'] ?>"><?= safe_date($u['register'] ?? null) ?></td>
+          <td data-field="<?= $ui['dashColGroup'] ?>"><?= user_role_label($agent) ?></td>
+          <td data-field="<?= $ui['dashColStatus'] ?>"><span class="tag <?= $blocked ? 'tag-no' : 'tag-ok' ?>"><?= $ui[$blocked ? 'userStatusBlocked' : 'userStatusActive'] ?></span></td>
+          <td><div class="customer-tools">
+            <a href="<?= $url ?>" class="btn btn-ghost btn-sm"><?= icon('eye',15) ?> <?= $ui['usersViewBtn'] ?></a>
+            <?php customerControl($id, $blocked, $state); ?>
+          </div></td>
+        </tr>
+      <?php endforeach; ?>
+      </tbody>
+    </table>
+  <?php endif; ?>
+  <?php $pagerQuery = $state; unset($pagerQuery['page']); $pagerLabel = $ui['pagerUsers']; include __DIR__ . '/inc/pager.php'; ?>
+</section>
 <script src="js/users.js?v=<?= filemtime(__DIR__ . '/js/users.js') ?>"></script>
 <?php include __DIR__ . '/inc/layout_foot.php'; ?>
