@@ -120,15 +120,43 @@ function cardStoreScan(PDO $db, array $p, array $scan): bool
     }
 }
 
+// Compare eight bytes directly so SQL numeric conversion and platform
+// integer width cannot affect the distance. Bound each read by primary key.
+function cardPhotoDistance(string $a,string $b): int
+{
+    if (!preg_match('/^[0-9a-f]{16}$/Di',$a) || !preg_match('/^[0-9a-f]{16}$/Di',$b)) {
+        throw new InvalidArgumentException('Invalid receipt fingerprint');
+    }
+    static $bits = null;
+    $bits ??= array_map(fn($i)=>substr_count(decbin($i),'1'),range(0,255));
+    $xor = hex2bin($a) ^ hex2bin($b);
+    $distance = 0;
+    for ($i=0;$i<8;$i++) $distance += $bits[ord($xor[$i])];
+    return $distance;
+}
+
+function cardSimilarPhoto(PDO $db,array $p,int $limit): bool
+{
+    $after = 0;
+    do {
+        $rows = cardQuery($db,"SELECT id,receipt_hash FROM payment_report
+            WHERE id>? AND id<>? AND receipt_hash IS NOT NULL ORDER BY id LIMIT 512",
+            [$after,$p['id']])->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($rows as $row) {
+            if (cardPhotoDistance($row['receipt_hash'],$p['receipt_hash']) <= $limit) return true;
+            $after = $row['id'];
+        }
+    } while (count($rows)===512);
+    return false;
+}
+
 function cardScanReason(PDO $db, array $p, array $policy, int $now): ?string
 {
     if (!$policy['similarity'] && !$policy['ocr']) return null;
     if (empty($p['receipt_hash'])) return 'unreadable';
     if (!empty($p['receipt_ref']) && cardQuery($db,"SELECT 1 FROM payment_receipt_photo WHERE photo_key=UNHEX(?) AND payment_id<>? LIMIT 1",
         [$p['receipt_ref'],$p['id']])->fetchColumn()) return 'reference';
-    if ($policy['similarity'] && cardQuery($db,"SELECT 1 FROM payment_report WHERE id<>? AND receipt_hash IS NOT NULL
-        AND BIT_COUNT(CONV(receipt_hash,16,10) ^ CONV(?,16,10)) <= ? LIMIT 1",
-        [$p['id'],$p['receipt_hash'],$policy['distance']])->fetchColumn()) return 'similar';
+    if ($policy['similarity'] && cardSimilarPhoto($db,$p,$policy['distance'])) return 'similar';
     if (!$policy['ocr']) return null;
     $scan = json_decode((string)$p['receipt_scan'],true);
     if (!$p['receipt_ref'] || empty($scan['amount']) || empty($scan['date'])) return 'unreadable';

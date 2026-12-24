@@ -173,6 +173,8 @@ verify(cardStoreScan($pdo,payment(61),$scan),'store current scan');
 verify(cardScanReason($pdo,payment(61),cardPolicy(),$now)===null,'valid OCR evidence');
 verify(cardScanReason($pdo,['price'=>2000]+payment(61),cardPolicy(),$now)==='mismatch','amount mismatch');
 verify(cardStoreScan($pdo,payment(62),['hash'=>'aaaaaaaaaaaaaaab']+$scan),'store second scan');
+verify(cardSimilarPhoto($pdo,payment(62),1) && !cardSimilarPhoto($pdo,payment(62),0),'inclusive similarity threshold');
+verify(!cardSimilarPhoto($pdo,['receipt_hash'=>'5555555555555555']+payment(62),12),'different receipt not flagged');
 verify(cardScanReason($pdo,['receipt_ref'=>null]+payment(62),cardPolicy(),$now)==='similar','near duplicate image');
 verify(!cardAutoClaim($pdo,62,$now,'timer',$notice) && $notice==='reference','duplicate reference alerts owner');
 verify(!cardAutoClaim($pdo,62,$now,'timer',$secondNotice) && $secondNotice===null,'hold is idempotent');

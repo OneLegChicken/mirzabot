@@ -138,6 +138,10 @@ if (getenv('CHECK_RECEIPT_OCR')==='1') {
     expectBackend($ocr['last4'],'2379');
     echo "Local receipt OCR passed\n";
 }
+expectBackend(cardPhotoDistance('aaaaaaaaaaaaaaaa','aaaaaaaaaaaaaaab'),1);
+expectBackend(cardPhotoDistance('ffffffffffffffff','ffffffffffffffff'),0);
+expectBackend(cardPhotoDistance('0000000000000000','ffffffffffffffff'),64);
+expectBackend(cardPhotoDistance('f000000000000000','0000000000000000'),4);
 $image = imagecreatetruecolor(180,160);
 imagefilledrectangle($image,0,0,85,159,imagecolorallocate($image,255,255,255));
 ob_start();
