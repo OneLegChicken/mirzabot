@@ -1,8 +1,8 @@
-CREATE TABLE config (scope VARCHAR(32), name VARCHAR(64), value TEXT);
+CREATE TABLE config (scope VARCHAR(32), name VARCHAR(64), value TEXT, PRIMARY KEY(scope,name));
 INSERT INTO config VALUES ('pay','digipaycredit_status','on'),('pay','digipaycredit_qr_file_id','fake-photo'),
  ('pay','digipaycredit_fee_percent','2.5'),('setting','keyboardmain','{"keyboard":[]}'),
  ('setting','status_keyboard_config','0'),('setting','Channel_Report',''),('setting','scorestatus','0');
-CREATE TABLE user (id INT PRIMARY KEY, username VARCHAR(32), Balance INT DEFAULT 0, agent VARCHAR(5) DEFAULT 'f',
+CREATE TABLE user (id INT PRIMARY KEY, User_Status VARCHAR(32) DEFAULT 'Active', username VARCHAR(32), Balance INT DEFAULT 0, agent VARCHAR(5) DEFAULT 'f',
  number VARCHAR(16) DEFAULT '', step VARCHAR(64), Processing_value TEXT, Processing_value_one TEXT,
  Processing_value_tow TEXT, Processing_value_four TEXT);
 INSERT INTO user (id,username) VALUES (101,'buyer'),(202,'reviewer');
@@ -23,7 +23,14 @@ CREATE TABLE payment_report (id INT PRIMARY KEY, id_user INT, id_order VARCHAR(2
  price INT, fee_amount INT, gross_amount INT, Payment_Method VARCHAR(32), payment_Status VARCHAR(32),
  checkout_url TEXT, order_type VARCHAR(32), id_invoice TEXT, receipt_file_id TEXT, receipt_file_unique_id TEXT, at_updated TEXT,
  dec_not_confirmed TEXT, fulfillment_status VARCHAR(32), delivery_updated_at BIGINT, delivery_reason TEXT,
- delivery_wallet_delta INT, delivery_invoice_id INT, delivery_target_id INT, delivery_order_amount INT);
+ delivery_wallet_delta INT, delivery_invoice_id INT, delivery_target_id INT, delivery_order_amount INT, bottype TEXT,
+ receipt_origin VARCHAR(16) NULL,
+ receipt_review VARCHAR(16) NULL,
+ receipt_auto_at BIGINT NULL,
+ receipt_credit BIGINT NOT NULL DEFAULT 0,
+ receipt_reversed BIGINT NULL,
+ receipt_suspended BIGINT NULL,
+ receipt_blocked BIGINT NULL);
 CREATE TABLE payment_receipt_photo (photo_key BINARY(32), payment_id INT, PRIMARY KEY(photo_key,payment_id));
 CREATE TABLE digipay_verified_transaction (merchant_reference VARCHAR(128) PRIMARY KEY,
  payment_id INT UNIQUE, verified_by VARCHAR(32), verified_at BIGINT);

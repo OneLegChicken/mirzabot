@@ -158,7 +158,7 @@ function paymentOrder($order_id): array
 function claimPaymentPaid($order_id)
 {
     global $pdo;
-    $stmt = $pdo->prepare("UPDATE payment_report SET payment_Status = 'paid', fulfillment_status = 'queued', delivery_updated_at = UNIX_TIMESTAMP() WHERE id_order = :id_order AND payment_Status <> 'paid' AND COALESCE(Payment_Method, '') <> 'DigiPay credit'");
+    $stmt = $pdo->prepare("UPDATE payment_report SET payment_Status = 'paid', fulfillment_status = 'queued', receipt_origin = 'gateway', delivery_updated_at = UNIX_TIMESTAMP() WHERE id_order = :id_order AND payment_Status <> 'paid' AND COALESCE(Payment_Method, '') NOT IN ('DigiPay credit','cart to cart','arze digital offline')");
     $stmt->bindValue(':id_order', $order_id);
     $stmt->execute();
     clearSelectCache('payment_report');

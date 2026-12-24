@@ -123,7 +123,7 @@ function preparePaymentDelivery(PDO $pdo, int $paymentId, array $texts): ?array
 {
     $pdo->beginTransaction();
     try {
-        $stmt = $pdo->prepare("SELECT * FROM payment_report WHERE id = ? AND payment_Status = 'paid' AND fulfillment_status = 'queued' FOR UPDATE");
+        $stmt = $pdo->prepare("SELECT * FROM payment_report WHERE id = ? AND payment_Status = 'paid' AND fulfillment_status = 'queued' AND COALESCE(receipt_review,'') <> 'fraud' FOR UPDATE");
         $stmt->execute([$paymentId]);
         $payment = $stmt->fetch(PDO::FETCH_ASSOC);
         if (!$payment) {
@@ -193,6 +193,7 @@ function preparePaymentDelivery(PDO $pdo, int $paymentId, array $texts): ?array
         $paidAmount = (int) $payment['price'];
         $delta = min(0, $paidAmount - $link['order_price']);
         $insufficient = $delta < 0 && !deductBalance($buyer, -$delta);
+        $beforeCredit = cardCreditSnapshot($pdo, $payment);
         if ($insufficient) {
             addBalance($buyer['id'], $paidAmount);
             $discount = $link['change'] === null ? ($link['invoice']['discount_code'] ?? null) : ($link['params']['discount_code'] ?? null);
@@ -214,6 +215,7 @@ function preparePaymentDelivery(PDO $pdo, int $paymentId, array $texts): ?array
         addBalance($payment['id_user'], $cashback);
         $pdo->prepare('UPDATE payment_report SET order_type = ?, delivery_target_id = ?, delivery_invoice_id = ?, delivery_wallet_delta = ?, delivery_order_amount = ? WHERE id = ?')
             ->execute([$link['type'], $link['target_id'], $link['invoice']['id_invoice'] ?? null, $insufficient ? null : $delta, $link['order_price'], $paymentId]);
+        cardRecordCredit($pdo, $payment, $beforeCredit);
         paymentDeliveryWrite($pdo, $payment, $status);
         $pdo->commit();
         clearSelectCache('invoice');
@@ -248,6 +250,8 @@ function settlePaymentDelivery(PDO $pdo, array $payment, string $outcome, $panel
             $pdo->rollBack();
             return false;
         }
+        if ($current['receipt_review'] === 'fraud') return false;
+        $beforeCredit = cardCreditSnapshot($pdo, $current);
         $adjustment = match ($outcome) {
             'queued' => -(int) $current['delivery_wallet_delta'],
             'wallet_refunded' => (int) $current['price'] - (int) $current['delivery_wallet_delta'],
@@ -316,6 +320,7 @@ function settlePaymentDelivery(PDO $pdo, array $payment, string $outcome, $panel
         }
         $cashback = $outcome === 'fulfilled' ? paymentDeliveryCashback($current, $textbotlang) : 0;
         addBalance($current['id_user'], $cashback);
+        if ($outcome !== 'queued') cardRecordCredit($pdo, $current, $beforeCredit);
         paymentDeliveryWrite($pdo, $current, $outcome, $outcome === 'queued' ? 'panel_unavailable' : null);
         $pdo->commit();
         clearSelectCache('invoice');

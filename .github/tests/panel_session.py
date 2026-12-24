@@ -69,6 +69,7 @@ def exercise(port, password):
     status, _, page = visit(backups)
     assert status == 200 and 'id="verify-key"' in page and 'age --decrypt' in page
     assert 'No run recorded' in page
+    assert 'value="receipt_policy"' in visit("settings.php?tab=receipts&lang=en")[2]
     assert 'id="verify-key"' not in page.split('id="backup-form"', 1)[1].split('</form>', 1)[0]
     for state, expected in [("failed", "Database backup failed"), ("partial", "Some agent backups failed"),
                             ("delivered", "Delivered to Telegram"), ("invalid", "No run recorded")]:
@@ -114,6 +115,13 @@ def exercise(port, password):
         return visit(settings, dict(_csrf=token, action=name, current_password=password, **args))[0]
 
     first = login()
+    with closing(sqlite3.connect(work / "fixture.db")) as db, db:
+        db.execute("""INSERT INTO payment_report (id,receipt_origin,Payment_Method,receipt_review,receipt_auto_at,
+            id_user,payment_Status,price,at_updated,fulfillment_status,receipt_credit)
+            VALUES (5,'auto','cart to cart','pending',1700000900,99,'paid',1000,'2023/11/14 22:13:20','fulfilled',0)""")
+    assert 'receipt.php?id=5' in visit("settings.php?tab=receipts")[2]
+    assert action("receipt_action", receipt="5", decision="verify", confirm="1") == 302
+    assert 'receipt.php?id=5' in visit("settings.php?tab=receipts&state=verified")[2]
     second = login()
     status, _, page = visit(settings)
     assert status == 200 and 'value="others"' in page
@@ -177,10 +185,11 @@ def exercise(port, password):
     form.update(username="staff", password=password)
     staff_cookie = login()
     assert visit(settings)[0] == 200
-    for route in [access, audit, "settings.php?tab=backups", "settings.php?tab=system",
+    for route in [access, audit, "settings.php?tab=receipts", "receipt.php?id=1", "settings.php?tab=backups", "settings.php?tab=system",
                   "users.php", "product.php", "bottext.php", "user_action.php", "index.php"]:
         assert visit(route)[0] == 403, route
     assert action("save_backup_recipient", recipient="invalid") == 403
+    assert action("receipt_action", receipt_id="1") == 403
     assert action("permissions", admin_id="2") == 403
 
     def grant(grants, target="2", secret=updated):
@@ -248,7 +257,10 @@ $pdo->exec('CREATE TABLE admin (id_admin INT, username TEXT, password TEXT, rule
  CREATE TABLE user (id INT, lang TEXT, Balance INT, register INT, username TEXT, namecustom TEXT,
      number TEXT, agent TEXT, User_Status TEXT, affiliates INT, score INT);
  CREATE TABLE invoice (id_user INT, Status TEXT, name_product TEXT, price_product INT, time_sell INT);
- CREATE TABLE payment_report (id_user INT, payment_Status TEXT, price INT, time TEXT);
+ CREATE TABLE payment_report (id INT, receipt_origin TEXT, Payment_Method TEXT, receipt_review TEXT, receipt_auto_at INT,
+    fulfillment_status TEXT, fee_amount INT, gross_amount INT, receipt_credit INT, at_updated TEXT, delivery_order_amount INT,
+    order_type TEXT, receipt_blocked INT, receipt_suspended INT, receipt_reversed INT, id_user INT, payment_Status TEXT, price INT, time TEXT);
+ CREATE TABLE digipay_verified_transaction (payment_id INT);
  INSERT INTO user (id, Balance) VALUES (99, 0); CREATE TABLE config (scope TEXT, name TEXT, value TEXT)');
 $pdo->exec("UPDATE user SET username='sky', User_Status='active', agent='f' WHERE id=99");
 $pdo->exec("INSERT INTO invoice VALUES (99,'active','Monthly',25000," . time() . ")");

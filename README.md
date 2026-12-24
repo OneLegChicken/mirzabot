@@ -33,6 +33,16 @@ These grants govern only the web panel. They do not change Telegram roles, API a
 
 **Settings → Audit log** lists events in UTC. Filter by exact admin ID, target ID, event or result (for example `customer.credit` and `success`). The log covers login attempts, sign-outs, security changes, permission denials, delegation, customer changes, catalog edits, bot content updates and backup recipient changes. Entries can include IP addresses, IDs, credited amounts and changed permissions. Passwords, session cookies, recovery codes and form bodies are excluded. The viewer shows the last 90 days. Older rows are pruned on successful panel login. Restrict database and backup access. This database log is not tamper-proof and does not track general bot activity.
 
+## Card receipt review
+
+Before upgrading, back up the database, pause payment processing and run the existing schema updater (`db/bootstrap.php`) with the new files before resuming the bot and cron. Review Settings → Receipt review as the panel owner or open تأیید خودکار کارت به کارت in the private Telegram administrator menu.
+
+- New installations start off. Existing installations inherit the previous switch and delay. An enabled legacy switch starts in **برای همه به جز خرید اول**. Choose **برای همه** explicitly to include new customers. The separate offline cryptocurrency switch in web settings retains its previous value and delay.
+- Defaults are 15 minutes on new installations, one verified purchase in returning mode, two approvals per customer in a rolling 24 hours and one pending review. Set a maximum amount including fees before enabling. Zero means unlimited. The cron job skips receipts more than an hour past the timer.
+- Only completed paid purchases with recorded manual approval, verified review or recognized gateway evidence count. Wallet loads, refunds and ambiguous older records do not count. Receipts held at submission stay manual. Existing exclusions and allowlists still apply. A rejection requires a later successful manual card review.
+- Timed approval releases the order or wallet credit **before bank reconciliation**. Telegram file identifiers catch reused photos but cannot detect edited images. Compare the receipt to the bank statement, then verify or mark fraud. The owner receives a Telegram notification and can also use the pending queue.
+- Fraud stops future auto-approval. Blocking the user, suspending the linked service and reversing recorded wallet credit are separate confirmed actions. Reversal requires sufficient funds. If provider confirmation fails, check service status before retrying. Actions are logged in the panel audit history.
+
 ## 📚 Contents
 
 - [Overview](#-overview)

@@ -300,6 +300,13 @@ function saveCustomerPaymentReceipt(PDO $pdo, array $payment, string $owner, ?st
         if ($statement->rowCount() !== 1) {
             return false;
         }
+        // Pin a first receipt to manual review even if another order finishes during the timer.
+        if ($payment['Payment_Method'] === 'cart to cart') {
+            $policy = cardPolicy();
+            if ($policy['mode'] === 'off' || !cardHistoryAllows($pdo, $owner, $policy)) {
+                cardQuery($pdo, "UPDATE payment_report SET receipt_origin='hold' WHERE id=?", [$payment['id']]);
+            }
+        }
         if ($receiptFileId !== null && $receiptFileId !== '') {
             $insert = $pdo->prepare('INSERT INTO payment_receipt_photo (photo_key, payment_id) VALUES (UNHEX(?), ?)
                 ON DUPLICATE KEY UPDATE payment_receipt_photo.payment_id = payment_receipt_photo.payment_id');

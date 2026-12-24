@@ -127,6 +127,14 @@ if ($adminrulecheck['rule'] != "administrator") {
         return;
     }
 }
+if (str_starts_with((string)$datain, 'cr:') || in_array($datain, ['onauto','offauto'], true)
+    || ($datain === '' && str_starts_with((string)($user['step'] ?? ''), 'cr_input_'))) {
+    if ($adminrulecheck['rule'] === 'administrator' && $Chat_type === 'private') {
+        require_once __DIR__ . '/backend/card_telegram.php';
+        cardTelegramHandle($pdo, (string)$from_id, $datain, (string)$text, (string)$user['step']);
+    }
+    return;
+}
 $apiCredentialMenu = $datain === '' && $text === $textbotlang['keyboard']['apiToken'];
 if ($apiCredentialMenu || in_array($datain, ['api-credential-read', 'api-credential-write'], true)) {
     if ($adminrulecheck['rule'] !== 'administrator' || $Chat_type !== 'private') {
@@ -1621,7 +1629,7 @@ elseif ($datain == "systemsms") {
         Editmessagetext($from_id, $message_id, $textconfrom, $Confirm_pay);
         return;
     }
-    $claim = $pdo->prepare("UPDATE payment_report SET payment_Status = 'paid', fulfillment_status = 'queued', delivery_updated_at = UNIX_TIMESTAMP() WHERE id_order = ? AND payment_Status NOT IN ('paid', 'reject') AND COALESCE(Payment_Method, '') <> 'DigiPay credit'");
+    $claim = $pdo->prepare("UPDATE payment_report SET payment_Status = 'paid', fulfillment_status = 'queued', receipt_origin = 'manual', delivery_updated_at = UNIX_TIMESTAMP() WHERE id_order = ? AND payment_Status NOT IN ('paid', 'reject') AND COALESCE(Payment_Method, '') <> 'DigiPay credit'");
     $claim->execute([$order_id]);
     clearSelectCache('payment_report');
     if ($claim->rowCount() === 0) {
@@ -1663,7 +1671,7 @@ elseif ($datain == "systemsms") {
         ));
         return;
     }
-    $claim = $pdo->prepare("UPDATE payment_report SET payment_Status = 'reject' WHERE id_order = ? AND payment_Status NOT IN ('paid', 'reject')");
+    $claim = $pdo->prepare("UPDATE payment_report SET payment_Status = 'reject', delivery_updated_at = UNIX_TIMESTAMP() WHERE id_order = ? AND payment_Status NOT IN ('paid', 'reject')");
     $claim->execute([$id_order]);
     clearSelectCache('payment_report');
     if ($claim->rowCount() === 0) {
@@ -5687,37 +5695,10 @@ if ($datain == "settimecornremove" && $adminrulecheck['rule'] == "administrator"
     step("home", $from_id);
     config_set('setting', "agentreqprice", $text);
 } elseif ($text == $textbotlang['keyboard']['autoConfirmNoCheck'] && $adminrulecheck['rule'] == "administrator") {
-    $paymentverify = config_get('pay', "autoconfirmcart");
-    $keyboardverify = json_encode([
-        'inline_keyboard' => [
-            [
-                ['text' => $paymentverify, 'callback_data' => $paymentverify],
-            ],
-        ]
-    ]);
-    sendmessage($from_id, $textbotlang['Admin']['Payment']['autoConfirmDesc'], $keyboardverify, 'HTML');
-} elseif ($datain == "onauto") {
-    config_set('pay', "autoconfirmcart", "offauto");
-    $paymentverify = config_get('pay', "autoconfirmcart");
-    $keyboardverify = json_encode([
-        'inline_keyboard' => [
-            [
-                ['text' => $paymentverify, 'callback_data' => $paymentverify],
-            ],
-        ]
-    ]);
-    Editmessagetext($from_id, $message_id, $textbotlang['Admin']['card']['afterFirstPayOff'], $keyboardverify);
-} elseif ($datain == "offauto") {
-    config_set('pay', "autoconfirmcart", "onauto");
-    $paymentverify = config_get('pay', "autoconfirmcart");
-    $keyboardverify = json_encode([
-        'inline_keyboard' => [
-            [
-                ['text' => $paymentverify, 'callback_data' => $paymentverify],
-            ],
-        ]
-    ]);
-    Editmessagetext($from_id, $message_id, $textbotlang['Admin']['card']['afterFirstPayOn'], $keyboardverify);
+    if ($Chat_type === 'private') {
+        require_once __DIR__ . '/backend/card_telegram.php';
+        cardTelegramMenu((string)$from_id);
+    }
 } elseif (preg_match('/transferaccount_(\w+)/', $datain, $dataget) && $adminrulecheck['rule'] == "administrator") {
     $iduser = $dataget[1];
     update("user", "Processing_value", $iduser, "id", $from_id);
@@ -7666,15 +7647,15 @@ if ($datain == "settimecornday" && $adminrulecheck['rule'] == "administrator") {
     $userdata = json_decode($user['Processing_value'], true);
     sendmessage($from_id, $textbotlang['Admin']['apps']['updated'], $keyboardlinkapp, 'HTML');
     update("app", "link", $text, "name", $userdata['nameapp']);
-} elseif ($text == $textbotlang['keyboard']['autoConfirmNoCheckTime']) {
-    sendmessage($from_id, sprintf($textbotlang['Admin']['Payment']['askAutoConfirmMinutes'], $setting['timeauto_not_verify']), $backadmin, 'HTML');
+} elseif ($text == $textbotlang['keyboard']['autoConfirmNoCheckTime'] && $adminrulecheck['rule'] === 'administrator' && $Chat_type === 'private') {
+    sendmessage($from_id, sprintf($textbotlang['Admin']['Payment']['askAutoConfirmMinutes'], cardPolicy()['minutes']), $backadmin, 'HTML');
     step("gettimeauto", $from_id);
-} elseif ($user['step'] == "gettimeauto") {
-    if (!is_numeric($text)) {
+} elseif ($user['step'] == "gettimeauto" && $adminrulecheck['rule'] === 'administrator' && $Chat_type === 'private') {
+    if (!ctype_digit((string)$text) || (int)$text < 1 || (int)$text > 1440) {
         sendmessage($from_id, $textbotlang['common']['invalidInput'], $backadmin, 'HTML');
         return;
     }
-    config_set('setting', "timeauto_not_verify", $text);
+    cardSavePolicy($pdo, ['minutes'=>$text] + cardPolicy(), 'tg:' . $from_id);
     sendmessage($from_id, $textbotlang['Admin']['cronjob']['timeSaved'], $CartManage, 'HTML');
     step("home", $from_id);
 } elseif ($text == $textbotlang['keyboard']['showFirstPurchase']) {

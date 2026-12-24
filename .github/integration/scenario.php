@@ -104,3 +104,43 @@ verify($changed['status'] === 'successful' && $changed['subscription_url'] !== $
     && $changed['subscription_url'] === nodeXSubscriptionUrl(row('SELECT * FROM invoice WHERE id_invoice=1')), 'rotate token');
 verify($ManagePanel->RemoveUser('local','demo')['status'] === 'successful'
     && $ManagePanel->DataUser('local','demo',$invoice)['status'] === 'Unsuccessful', 'remove subscription');
+
+// Timed card approvals share the production payment, review and delivery transactions.
+require_once 'backend/card_telegram.php';
+$pdo->exec("INSERT INTO user (id,username) VALUES (303,'newbuyer')");
+$policy = ['mode'=>'returning','minutes'=>15,'daily'=>2,'pending'=>1,'minimum'=>1,'maximum'=>1000];
+verify(!cardSavePolicy($pdo,['daily'=>0]+$policy,'test') && cardSavePolicy($pdo,$policy,'test'), 'validate review settings');
+function submitCard($id,$unique) {
+    global $pdo;
+    cardQuery($pdo,"INSERT INTO payment_report (id,id_user,id_order,price,Payment_Method,payment_Status,order_type)
+        VALUES (?,303,?,1000,'cart to cart','Unpaid','topup')",[$id,'card'.$id]);
+    verify(saveCustomerPaymentReceipt($pdo,payment($id),'303',null,'photo'.$id,$unique),'save card receipt '.$id);
+}
+submitCard(50,'first-card');
+$now = time()+905;
+verify(payment(50)['receipt_origin']==='hold' && !cardAutoClaim($pdo,50,$now,'timer'), 'first purchase held');
+$pdo->exec("UPDATE payment_report SET payment_Status='paid', receipt_origin='manual', fulfillment_status='fulfilled' WHERE id=50");
+verify(cardVerifiedCount($pdo,'303')===0, 'topup cannot establish trust');
+$pdo->exec("UPDATE payment_report SET order_type='buy',delivery_order_amount=1000 WHERE id=50");
+verify(cardVerifiedCount($pdo,'303')===1, 'fulfilled manual purchase establishes trust');
+submitCard(51,'first-card');
+verify(!cardAutoClaim($pdo,51,$now,'timer'), 'same unique photo blocked');
+submitCard(52,'second-card');
+submitCard(53,'third-card');
+submitCard(54,'fourth-card');
+verify(!cardAutoClaim($pdo,52,time(),'timer'), 'wait for delay');
+$pdo->exec('UPDATE payment_report SET fee_amount=1 WHERE id=52');
+verify(!cardAutoClaim($pdo,52,$now,'timer'), 'amount limit includes fee');
+$pdo->exec('UPDATE payment_report SET fee_amount=0 WHERE id=52');
+verify(cardAutoClaim($pdo,52,$now,'timer') && !cardAutoClaim($pdo,52,$now,'timer'), 'single timed approval');
+verify(!cardAutoClaim($pdo,53,$now,'timer') && count(cardQueue($pdo,'pending',0))===1, 'pending cap');
+verify(cardReview($pdo,52,'verify','test') && !cardReview($pdo,52,'fraud','test'), 'review is final');
+verify(cardAutoClaim($pdo,53,$now,'timer'), 'next approval after review');
+preparePaymentDelivery($pdo,53,$textbotlang);
+verify((int)payment(53)['receipt_credit']===1000 && in_array('fraud',cardActions(payment(53)),true), 'track actual wallet credit');
+verify(cardSavePolicy($pdo,['pending'=>2]+$policy,'test') && !cardAutoClaim($pdo,54,$now,'timer'), 'rolling daily cap');
+verify(cardReview($pdo,53,'fraud','test') && cardReview($pdo,53,'reverse','test')
+    && !cardReview($pdo,53,'reverse','test') && (int)row('SELECT Balance FROM user WHERE id=303')['Balance']===0, 'reverse only once');
+verify(cardSavePolicy($pdo,['mode'=>'all','daily'=>3]+$policy,'test') && !cardAutoClaim($pdo,54,$now,'timer'), 'fraud excludes all modes');
+verify(cardReview($pdo,53,'block','test') && row('SELECT User_Status FROM user WHERE id=303')['User_Status']==='block', 'block customer');
+verify(row("SELECT COUNT(*) AS n FROM panel_audit WHERE event_name='receipt.reverse'")['n']==1, 'single reversal audit');

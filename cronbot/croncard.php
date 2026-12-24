@@ -14,15 +14,26 @@ $setting = config_all('setting');
 if ($setting['Bot_Status'] == "botstatusoff")
     return;
 $autoconfirm = config_get('pay', "autoconfirmcart");
-if ($autoconfirm != "onauto")
+if ($autoconfirm != "onauto" && cardPolicy()['mode'] === 'off')
     return;
 $paymentreports = config_get('topic', "paymentreport");
 $textbotlang = languagechange();
-$timecheck = $setting['timeauto_not_verify'] * 60;
+require_once dirname(__DIR__) . '/backend/card_telegram.php';
+$timecheck = max(1, (int)($setting['timeauto_not_verify'] ?? 15)) * 60;
 $stmt = $pdo->prepare("SELECT * FROM payment_report WHERE payment_Status = 'waiting' AND (Payment_Method = 'cart to cart' OR Payment_Method = 'arze digital offline') AND bottype IS NULL");
 $stmt->execute();
 while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
-    if ($row['at_updated'] == null)
+    if ($row['Payment_Method'] === 'cart to cart') {
+        $claimed = cardAutoClaim($pdo, (int)$row['id'], time(), $textbotlang['common']['labels']['autoConfirmedByBot']);
+        if (!$claimed) continue;
+        try {
+            DirectPayment($claimed['id_order'], '../images.jpg');
+        } finally {
+            cardNotify($pdo, (int)$claimed['id'], (string)$adminnumber, $setting['Channel_Report'] ?? '', $paymentreports);
+        }
+        continue;
+    }
+    if ($autoconfirm !== 'onauto' || $row['at_updated'] == null)
         continue;
     $since_start = time() - strtotime($row['at_updated']);
     if ($since_start >= $timecheck + 3600)
@@ -37,7 +48,7 @@ while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
     }
     $stmtPaid = $pdo->prepare("UPDATE payment_report SET payment_Status = 'paid', fulfillment_status = 'queued',
         delivery_updated_at = UNIX_TIMESTAMP(), dec_not_confirmed = ? WHERE id = ? AND payment_Status = 'waiting'
-        AND Payment_Method IN ('cart to cart', 'arze digital offline')");
+        AND Payment_Method = 'arze digital offline'");
     $stmtPaid->execute([$textbotlang['common']['labels']['autoConfirmedByBot'], $Payment_report['id']]);
     clearSelectCache('payment_report');
     if ($stmtPaid->rowCount() === 0)

@@ -59,6 +59,7 @@ $pdo->exec('CREATE TABLE payment_report (id_order INTEGER, payment_Status TEXT,
     fulfillment_status TEXT, delivery_updated_at INTEGER, Payment_Method TEXT)');
 $pdo->exec("INSERT INTO payment_report VALUES (1,'waiting',NULL,NULL,NULL),
     (2,'waiting',NULL,NULL,'DigiPay credit')");
+$pdo->exec('ALTER TABLE payment_report ADD receipt_origin TEXT');
 expectBackend(claimPaymentPaid(1), true);
 expectBackend(claimPaymentPaid(1), false);
 expectBackend(claimPaymentPaid(2), false);
@@ -105,5 +106,26 @@ $slot = tmpfile();
 expectBackend(flock($slot, LOCK_EX | LOCK_NB), true);
 mirza_cron_release_host_slot($slot);
 expectBackend(is_resource($slot), false);
+
+$messages = [];
+$user = ['lang'=>'fa'];
+cardTelegramMenu('202');
+$keys = json_decode($messages[0][1]['reply_markup'],true)['inline_keyboard'];
+expectBackend($keys[2][0]['callback_data'],'cr:mode:returning');
+expectBackend(str_contains($keys[2][0]['text'],'برای همه به جز خرید اول'),true);
+$pdo = new PDO('sqlite::memory:');
+$pdo->exec("CREATE TABLE payment_report (id INTEGER, id_user INTEGER, receipt_origin TEXT, receipt_review TEXT,
+    Payment_Method TEXT,payment_Status TEXT, receipt_credit INT,receipt_suspended INT,receipt_blocked INT,
+    receipt_reversed INT, delivery_invoice_id INT, fulfillment_status TEXT);
+    INSERT INTO payment_report VALUES (7,303,'auto','fraud','cart to cart','paid',50,NULL,NULL,NULL,12,'fulfilled');
+    CREATE TABLE user (id INTEGER,Balance INTEGER);
+    INSERT INTO user VALUES (303,40);
+    CREATE TABLE invoice (id_invoice INT,id_user INT,Status TEXT);
+    INSERT INTO invoice VALUES (12,303,'active')");
+expectBackend(cardReview($pdo,7,'reverse','test'),false);
+expectBackend(cardReview($pdo,7,'suspend','test',fn($invoice)=>false),false);
+expectBackend(cardReview($pdo,7,'suspend','test',fn($invoice)=>$invoice['id_invoice']===12),true);
+expectBackend(cardReview($pdo,7,'suspend','test',fn($invoice)=>true),false);
+expectBackend($pdo->query('SELECT Status FROM invoice')->fetchColumn(),'disablebyadmin');
 
 echo "Backend module checks passed\n";

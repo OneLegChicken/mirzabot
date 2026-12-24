@@ -135,10 +135,13 @@ trait PanelAccounts
             return $result;
         }
     }
-    function Change_status($username, $name_panel)
+    function Change_status($username, $name_panel, bool $disableOnly = false)
     {
         $DataUserOut = $this->DataUser($name_panel, $username);
         $Get_Data_Panel = select("marzban_panel", "*", "name_panel", $name_panel, "select");
+        if ($disableOnly && ($DataUserOut['status'] ?? '') !== 'active') {
+            return $DataUserOut;
+        }
         if ($DataUserOut['status'] == "Unsuccessful") {
             return array(
                 'status' => 'Unsuccessful',

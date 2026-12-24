@@ -5,9 +5,34 @@ require_auth('self');
 require __DIR__ . '/inc/security_actions.php';
 
 $tab = $_GET['tab'] ?? 'appearance';
-if (in_array($tab, ['permissions', 'audit', 'system', 'backups'], true)) panelRequire('owner');
+if (in_array($tab, ['permissions', 'audit', 'system', 'receipts', 'backups'], true)) panelRequire('owner');
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'permissions') {
     panelSavePermissions();
+}
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['receipt_policy','receipt_action'], true)) {
+    panelRequire('owner');
+    csrf_check_post();
+    require_once dirname(__DIR__) . '/backend/card_telegram.php';
+    $labels = cardLabels($panelLang === 'fa');
+    $admin = db_fetch($pdo, 'SELECT password FROM admin WHERE id_admin=?', [$owner]);
+    $password = $_POST['current_password'] ?? null;
+    $ok = false;
+    if (!is_string($password) || !check_login_rate($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0')
+        || !password_verify($password, $admin['password']) || !panelVerify($pdo, $factor, panelCode(), false)) {
+        panelAudit('receipt.access', 'denied');
+        flash('error', $securityText['failed']);
+    } else {
+        if ($_POST['action'] === 'receipt_policy') {
+            $ok = cardSavePolicy($pdo, $_POST, $owner);
+        } elseif (is_string($_POST['decision'] ?? null) && is_string($_POST['receipt'] ?? null)
+            && ctype_digit($_POST['receipt']) && ($_POST['confirm'] ?? null) === '1') {
+            $ok = cardReview($pdo, (int)$_POST['receipt'], $_POST['decision'], $owner, 'cardSuspendInvoice');
+        }
+        flash($ok ? 'success':'error', $labels[$ok ? 'saved':'failed']);
+    }
+    $state = in_array($_POST['state'] ?? '', ['pending','verified','fraud'],true) ? $_POST['state'] : 'pending';
+    header('Location: settings.php?tab=receipts&state=' . $state);
+    exit;
 }
 $backupLabels = $textbotlang['panel']['backupSettings'];
 
@@ -80,6 +105,7 @@ $tabs = [
 
 ];
 if (panelOwner()) {
+    $tabs['receipts'] = ['icon' => 'settings', 'label' => $panelLang === 'fa' ? 'بررسی رسیدها' : 'Receipt review'];
     $tabs['permissions'] = ['icon' => 'users', 'label' => $accessText['permissions']];
     $tabs['audit'] = ['icon' => 'dashboard', 'label' => $accessText['audit']];
     $tabs['system'] = ['icon' => 'dashboard', 'label' => $textbotlang['panel']['settingsTabSystem']];
@@ -266,6 +292,9 @@ include __DIR__ . '/inc/layout_head.php';
         </div>
     </div>
 
+<?php elseif ($tab === 'receipts'):
+    require __DIR__ . '/inc/card_view.php';
+    ?>
 <?php elseif ($tab === 'backups'):
     require_once __DIR__ . '/../backup_support.php';
     require __DIR__ . '/inc/backup_view.php';

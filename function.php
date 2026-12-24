@@ -4,6 +4,7 @@ require 'config.php';
 require_once __DIR__ . '/backend/database.php';
 require_once __DIR__ . '/backend/configuration.php';
 require_once __DIR__ . '/backend/payment_settings.php';
+require_once __DIR__ . '/backend/card_review.php';
 require_once __DIR__ . '/backend/subscriptions.php';
 require_once __DIR__ . '/backend/payment_gateways.php';
 require_once __DIR__ . '/backend/payment_orders.php';
