@@ -4,9 +4,18 @@ if (PHP_SAPI !== 'cli') {
 }
 
 // Load definitions without starting the bot, reading host credentials or running cron.
-foreach (['database', 'configuration', 'payment_settings', 'subscriptions', 'backup_artifacts'] as $module) {
-    require_once dirname(__DIR__, 2) . "/backend/$module.php";
+$root = dirname(__DIR__, 2);
+require_once "$root/install/checks.php";
+$required = mirza_install_required_files();
+foreach (glob("$root/backend/*.php") as $file) {
+    if (!isset($required['backend/' . basename($file)])) {
+        throw new RuntimeException("Installer missing $file");
+    }
+    require_once $file;
 }
+require_once "$root/panels/PanelAccounts.php";
+require_once "$root/panels/PanelRenewals.php";
+require_once "$root/cronbot/jobs.php";
 
 function expectBackend($actual, $expected): void
 {
@@ -44,4 +53,57 @@ $files = [];
 backupCollectFiles(__FILE__, 'sample.php', $files);
 backupCollectFiles(__DIR__ . '/missing-file', 'absent', $files);
 expectBackend($files, ['sample.php' => __FILE__]);
+// Only the first ordinary payment claim may queue delivery.
+$pdo->sqliteCreateFunction('UNIX_TIMESTAMP', static fn() => 100);
+$pdo->exec('CREATE TABLE payment_report (id_order INTEGER, payment_Status TEXT,
+    fulfillment_status TEXT, delivery_updated_at INTEGER, Payment_Method TEXT)');
+$pdo->exec("INSERT INTO payment_report VALUES (1,'waiting',NULL,NULL,NULL),
+    (2,'waiting',NULL,NULL,'DigiPay credit')");
+expectBackend(claimPaymentPaid(1), true);
+expectBackend(claimPaymentPaid(1), false);
+expectBackend(claimPaymentPaid(2), false);
+expectBackend($pdo->query("SELECT fulfillment_status FROM payment_report WHERE id_order=1")->fetchColumn(), 'queued');
+expectBackend(cubepayApplyFee(101, 5), 107);
+expectBackend(cubepayApplyFee(1000, 150), 1150);
+
+// Capture the actual wrapper calls without contacting Telegram.
+$messages = [];
+function isTelegramChatIdEmpty($id) { return empty($id); }
+function telegram($method, $data, $token = null) {
+    $GLOBALS['messages'][] = [$method, $data];
+    return ['ok' => true];
+}
+expectBackend(sendmessage('', 'ignored', null, 'HTML'), ['ok' => false]);
+$text = str_repeat('a', 4095) . '🌍';
+expectBackend(sendmessage(10, $text, 'keyboard', 'HTML'), ['ok' => true]);
+expectBackend(count($messages), 2);
+expectBackend($messages[0][1]['reply_markup'], null);
+expectBackend($messages[1][1]['reply_markup'], 'keyboard');
+expectBackend($messages[1][1]['text'], '🌍');
+expectBackend($messages[0][1]['text'] . $messages[1][1]['text'], $text);
+
+$panel = new class {
+    use PanelAccounts;
+    use PanelRenewals;
+};
+$result = $panel->splitWireguardLinks(['type' => 'x-ui_single'], [
+    'configs' => ['wireguard://demo', 'other'], 'links' => ['wireguard://demo'],
+]);
+expectBackend($result['wireguard'], ['wireguard://demo']);
+expectBackend($result['configs'], ['other']);
+expectBackend($result['links'], []);
+expectBackend(absoluteSubscriptionUrl('/sub', 'https://example.invalid/'), 'https://example.invalid/sub');
+expectBackend(method_exists($panel, 'extend'), true);
+
+$jobs = array_column(mirza_cron_jobs(), 'schedule', 'job');
+$now = new DateTimeImmutable('2026-12-24 05:00:00', new DateTimeZone('Asia/Tehran'));
+expectBackend(mirza_cron_is_due($jobs['backupbot'], $now), true);
+expectBackend(mirza_cron_is_due($jobs['backupbot'], $now->modify('+1 minute')), false);
+expectBackend(mirza_cron_is_due('0 1-7/2 * * 2,4', $now), true);
+expectBackend(mirza_cron_is_due('invalid', $now), false);
+$slot = tmpfile();
+expectBackend(flock($slot, LOCK_EX | LOCK_NB), true);
+mirza_cron_release_host_slot($slot);
+expectBackend(is_resource($slot), false);
+
 echo "Backend module checks passed\n";

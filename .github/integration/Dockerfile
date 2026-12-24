@@ -5,6 +5,7 @@ COPY function.php panels.php telegram_webhook.php payment_delivery.php payment_c
 COPY backend/ backend/
 COPY panels/Api/nodex.php panels/Api/
 COPY panels/Drivers/NodeX.php panels/Drivers/
+COPY panels/PanelAccounts.php panels/PanelRenewals.php panels/
 COPY panels/BasePanelDriver.php panels/PanelRegistry.php panels/
 COPY lang/en.php lang/
 COPY .github/integration/*.php .github/integration/schema.sql ./

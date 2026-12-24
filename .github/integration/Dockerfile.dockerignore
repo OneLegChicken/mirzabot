@@ -10,6 +10,8 @@
 !admin_digipay.php
 !panels/Api/nodex.php
 !panels/Drivers/NodeX.php
+!panels/PanelAccounts.php
+!panels/PanelRenewals.php
 !panels/BasePanelDriver.php
 !panels/PanelRegistry.php
 !lang/en.php
