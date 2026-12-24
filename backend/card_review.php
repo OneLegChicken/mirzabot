@@ -1,5 +1,7 @@
 <?php
 require_once __DIR__ . '/audit_schema.php';
+require_once __DIR__ . '/card_risk.php';
+require_once __DIR__ . '/card_scan.php';
 
 function cardQuery(PDO $db, string $sql, array $params = []): PDOStatement
 {
@@ -15,11 +17,18 @@ function cardLock(PDO $db): string
 
 function cardPolicy(): array
 {
-    return [
+    $extra = [];
+    foreach (cardRiskFields() as $key=>[$default]) {
+        $extra[$key] = (int)config_get('pay','card_' . $key,$default);
+    }
+    $minimum = max(1, (int)config_get('pay','card_minimum',1));
+    $extra['regular'] = max($minimum+1,$extra['regular']);
+    $extra['trusted'] = max($extra['regular']+1,$extra['trusted']);
+    return $extra + [
         'mode' => config_get('pay', 'card_enabled', config_get('pay', 'autoconfirmcart')) !== 'onauto' ? 'off'
             : (config_get('pay', 'card_scope') === 'all' ? 'all' : 'returning'),
         'minutes' => max(1, (int) config_get('pay', 'card_minutes', config_get('setting', 'timeauto_not_verify', 15))),
-        'minimum' => max(1, (int) config_get('pay', 'card_minimum', 1)),
+        'minimum' => $minimum,
         'maximum' => max(0, (int) config_get('pay', 'card_maximum', 0)),
         'daily' => max(1, (int) config_get('pay', 'card_daily', 2)),
         'pending' => max(1, (int) config_get('pay', 'card_pending', 1)),
@@ -37,12 +46,20 @@ function cardSavePolicy(PDO $db, array $input, string $actor): bool
     if (!in_array($input['mode'] ?? null, ['off', 'returning', 'all'], true)) return false;
     if (isset($input['offline']) && !in_array($input['offline'], ['onauto','offauto'], true)) return false;
     $values = [];
+    $current = cardPolicy();
+    foreach (cardRiskFields() as $key=>[$default,$min,$max]) {
+        $value = $input[$key] ?? $current[$key];
+        if ((!is_int($value) && !is_string($value)) || !preg_match('/^[0-9]{1,10}$/D',(string)$value)
+            || (int)$value < $min || (int)$value > $max) return false;
+        $values[$key] = (int)$value;
+    }
     foreach (['minutes'=>1440, 'minimum'=>1000, 'maximum'=>2147483647, 'daily'=>100, 'pending'=>100] as $key=>$max) {
         $v = $input[$key] ?? null;
         if ((!is_string($v) && !is_int($v)) || !preg_match('/^\d{1,10}$/D', (string)$v)
             || (int)$v > $max || (int)$v < ($key === 'maximum' ? 0 : 1)) return false;
         $values[$key] = (int)$v;
     }
+    if ($values['regular'] <= $values['minimum'] || $values['trusted'] <= $values['regular']) return false;
     panelAccessSchema($db);
     $db->beginTransaction();
     try {
@@ -55,7 +72,9 @@ function cardSavePolicy(PDO $db, array $input, string $actor): bool
             config_set('pay','autoconfirmcart',$input['offline']);
             $values['offline'] = $input['offline'];
         }
-        cardAudit($db, $actor, 'policy', 0, json_encode(['mode'=>$input['mode']] + $values));
+        foreach (array_chunk(['mode'=>$input['mode']] + $values, 7, true) as $chunk) {
+            cardAudit($db, $actor, 'policy', 0, json_encode($chunk));
+        }
         $db->commit();
         return true;
     } finally {
@@ -97,18 +116,50 @@ function cardHistoryAllows(PDO $db, string $user, array $policy): bool
     if ($policy['mode'] === 'returning' && cardVerifiedCount($db, $user) < $policy['minimum']) return false;
     // A fraudulent receipt permanently excludes this account. A rejected
     // receipt requires a subsequent successful manual card review.
-    return !cardQuery($db, "SELECT 1 FROM payment_report p WHERE p.id_user=? AND p.Payment_Method='cart to cart'
-        AND (p.receipt_review='fraud' OR (p.payment_Status='reject' AND NOT EXISTS (
-            SELECT 1 FROM payment_report m WHERE m.id_user=p.id_user AND m.id>p.id
+    return !cardRestricted($db,$user);
+}
+
+function cardRestricted(PDO $db, string $user): bool
+{
+    return (bool)cardQuery($db,"SELECT 1 FROM payment_report p WHERE p.id_user=? AND ".cardRestrictedWhere()." LIMIT 1",[$user])->fetchColumn();
+}
+
+function cardRestrictedWhere(): string
+{
+    return "p.Payment_Method='cart to cart'
+        AND (p.receipt_review='fraud' OR ((p.payment_Status='reject' OR p.receipt_risk IN ('reference','similar','duplicate','mismatch','surge')) AND NOT EXISTS (
+            SELECT 1 FROM payment_report m WHERE m.id_user=p.id_user AND m.id>=p.id
             AND COALESCE(m.delivery_updated_at,0)>=COALESCE(p.delivery_updated_at,0)
             AND m.Payment_Method='cart to cart' AND m.receipt_origin='manual'
-            AND m.payment_Status='paid' AND m.fulfillment_status='fulfilled'))) LIMIT 1", [$user])->fetchColumn();
+            AND m.payment_Status='paid' AND m.fulfillment_status='fulfilled')))";
+}
+
+function cardRestrictedList(PDO $db,int $offset): array
+{
+    return cardQuery($db,"SELECT DISTINCT p.id_user FROM payment_report p WHERE ".cardRestrictedWhere().
+        " ORDER BY p.id_user LIMIT 11 OFFSET ".max(0,$offset))->fetchAll(PDO::FETCH_COLUMN);
+}
+
+function cardReport(PDO $db,array $l): string
+{
+    $totals = cardQuery($db,"SELECT
+        SUM(CASE WHEN receipt_review='pending' THEN 1 ELSE 0 END) AS pending,
+        SUM(CASE WHEN receipt_review='verified' THEN 1 ELSE 0 END) AS verified,
+        SUM(CASE WHEN receipt_review='fraud' THEN 1 ELSE 0 END) AS fraud,
+        SUM(CASE WHEN receipt_origin='hold' AND payment_Status='waiting' THEN 1 ELSE 0 END) AS held,
+        SUM(CASE WHEN receipt_risk IS NOT NULL AND payment_Status='waiting' THEN 1 ELSE 0 END) AS flagged
+        FROM payment_report WHERE Payment_Method='cart to cart'")->fetch(PDO::FETCH_ASSOC);
+    $lines = [];
+    foreach ($totals as $key=>$total) $lines[] = $l[$key].' '.number_format((int)$total);
+    return implode(' · ',$lines);
+
 }
 
 // Serialize claims per customer. Do not contact a provider inside the transaction.
-function cardAutoClaim(PDO $db, int $id, int $now, string $label): ?array
+function cardAutoClaim(PDO $db, int $id, int $now, string $label, ?string &$alert = null): ?array
 {
     panelAccessSchema($db);
+    $alert = null;
     $db->beginTransaction();
     try {
         $lock = cardLock($db);
@@ -123,15 +174,27 @@ function cardAutoClaim(PDO $db, int $id, int $now, string $label): ?array
         $policy = cardPolicy();
         $received = strtotime((string)$p['at_updated']);
         $wait = $policy['minutes'] * 60;
-        if (!$received || $now < $received + $wait || $now >= $received + $wait + 3600
-            || $policy['mode'] === 'off' || !card_autoconfirm_allowed($uid)
+        if (!$received || $now < $received + $wait || $policy['mode'] === 'off') return null;
+        if ($now >= $received + $wait + 3600 || !card_autoconfirm_allowed($uid)
             || !ctype_digit((string)$p['price']) || (int)$p['price'] <= 0
-            || ($policy['maximum'] && cardAmount($p) > $policy['maximum'])
-            || cardDuplicate($db, $p) || !cardHistoryAllows($db, $uid, $policy)) return null;
-        $counts = cardQuery($db, "SELECT SUM(CASE WHEN receipt_auto_at>? THEN 1 ELSE 0 END) AS recent,
-            SUM(CASE WHEN receipt_review='pending' THEN 1 ELSE 0 END) AS outstanding
-            FROM payment_report WHERE id_user=? AND receipt_origin='auto'", [$now - 86400, $uid])->fetch(PDO::FETCH_ASSOC);
-        if ($counts['recent'] >= $policy['daily'] || $counts['outstanding'] >= $policy['pending']) return null;
+            || !cardHistoryAllows($db,$uid,$policy)) {
+            cardQuery($db,"UPDATE payment_report SET receipt_origin='hold' WHERE id=?",[$id]);
+            $db->commit();
+            clearSelectCache('payment_report');
+            return null;
+        }
+        if (($policy['similarity'] || $policy['ocr']) && $p['receipt_scan']==='queued'
+            && $p['receipt_file_id'] && $p['receipt_file_unique_id']) return null;
+        $reason = cardRiskReason($db,$p,$policy,$now);
+        if ($reason !== null) {
+            if ($reason === 'pending') return null;
+            cardQuery($db,"UPDATE payment_report SET receipt_origin='hold',receipt_risk=? WHERE id=?",[$reason,$id]);
+            cardAudit($db,'cron','hold',$id,'customer=' . $uid . ' reason=' . $reason);
+            $db->commit();
+            $alert = $reason;
+            clearSelectCache('payment_report');
+            return null;
+        }
         $claim = cardQuery($db, "UPDATE payment_report SET payment_Status='paid', fulfillment_status='queued',
             receipt_origin='auto',receipt_auto_at=?,receipt_review='pending',delivery_updated_at=?,dec_not_confirmed=?
             WHERE id=? AND payment_Status='waiting'", [$now,$now,$label,$id]);
@@ -151,8 +214,20 @@ function cardReceipt(PDO $db, int $id, bool $lock = false): ?array
         AND receipt_origin='auto' AND payment_Status='paid'" . ($lock ? cardLock($db) : ''), [$id])->fetch(PDO::FETCH_ASSOC) ?: null;
 }
 
+function cardViewReceipt(PDO $db,int $id): ?array
+{
+    return cardReceipt($db,$id) ?? (cardQuery($db,"SELECT * FROM payment_report WHERE id=?
+        AND Payment_Method='cart to cart' AND receipt_origin='hold' AND payment_Status='waiting'",[$id])->fetch(PDO::FETCH_ASSOC) ?: null);
+}
+
 function cardQueue(PDO $db, string $state, int $offset, int $size = 5): array
 {
+    if (in_array($state,['held','flagged'],true)) {
+        $filter = $state==='flagged' ? ' AND receipt_risk IS NOT NULL' : '';
+        return cardQuery($db,"SELECT * FROM payment_report WHERE Payment_Method='cart to cart'
+            AND payment_Status='waiting' AND receipt_origin='hold' $filter ORDER BY id DESC LIMIT "
+            . ($size+1) . ' OFFSET ' . max(0,$offset))->fetchAll(PDO::FETCH_ASSOC);
+    }
     return cardQuery($db, "SELECT * FROM payment_report WHERE receipt_origin='auto' AND Payment_Method='cart to cart'
         AND payment_Status='paid' AND receipt_review=? ORDER BY receipt_auto_at DESC,id DESC LIMIT "
         . ($size+1) . ' OFFSET ' . max(0,$offset), [$state])->fetchAll(PDO::FETCH_ASSOC);

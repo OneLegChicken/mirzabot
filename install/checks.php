@@ -471,6 +471,8 @@ function mirza_install_required_files(): array
         'backend/cron_schedule.php' => 'ماژول cron_schedule',
         'backend/cron_slots.php' => 'ماژول cron_slots',
         'backend/audit_schema.php' => 'ثبت رویداد',
+        'backend/card_scan.php' => 'Receipt image checks',
+        'backend/card_risk.php' => 'Approval limits',
         'backend/card_review.php' => 'بررسی رسید',
         'backend/card_telegram.php' => 'مدیریت رسید تلگرام',
         'panel/inc/card_view.php' => 'مدیریت رسید پنل',

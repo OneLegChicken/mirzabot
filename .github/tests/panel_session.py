@@ -69,7 +69,9 @@ def exercise(port, password):
     status, _, page = visit(backups)
     assert status == 200 and 'id="verify-key"' in page and 'age --decrypt' in page
     assert 'No run recorded' in page
-    assert 'value="receipt_policy"' in visit("settings.php?tab=receipts&lang=en")[2]
+    controls = visit("settings.php?tab=receipts&lang=en")[2]
+    for field in ['receipt_policy','day_amount','exposure','trusted_cap','wallet','ocr','similarity','burst']:
+        assert f'"{field}"' in controls, field
     assert 'id="verify-key"' not in page.split('id="backup-form"', 1)[1].split('</form>', 1)[0]
     for state, expected in [("failed", "Database backup failed"), ("partial", "Some agent backups failed"),
                             ("delivered", "Delivered to Telegram"), ("invalid", "No run recorded")]:
@@ -119,6 +121,10 @@ def exercise(port, password):
         db.execute("""INSERT INTO payment_report (id,receipt_origin,Payment_Method,receipt_review,receipt_auto_at,
             id_user,payment_Status,price,at_updated,fulfillment_status,receipt_credit)
             VALUES (5,'auto','cart to cart','pending',1700000900,99,'paid',1000,'2023/11/14 22:13:20','fulfilled',0)""")
+        db.execute("""INSERT INTO payment_report (id,receipt_origin,Payment_Method,receipt_risk,id_user,payment_Status,price,at_updated,receipt_credit)
+            VALUES (6,'hold','cart to cart','reference',99,'waiting',1000,'2026/01/01 12:00:00',0)""")
+    flags = visit("settings.php?tab=receipts&state=flagged&lang=en")[2]
+    assert 'receipt.php?id=6' in flags and 'Repeated reference' in flags and 'name="decision"' not in flags
     assert 'receipt.php?id=5' in visit("settings.php?tab=receipts")[2]
     assert action("receipt_action", receipt="5", decision="verify", confirm="1") == 302
     assert 'receipt.php?id=5' in visit("settings.php?tab=receipts&state=verified")[2]
@@ -257,9 +263,9 @@ $pdo->exec('CREATE TABLE admin (id_admin INT, username TEXT, password TEXT, rule
  CREATE TABLE user (id INT, lang TEXT, Balance INT, register INT, username TEXT, namecustom TEXT,
      number TEXT, agent TEXT, User_Status TEXT, affiliates INT, score INT);
  CREATE TABLE invoice (id_user INT, Status TEXT, name_product TEXT, price_product INT, time_sell INT);
- CREATE TABLE payment_report (id INT, receipt_origin TEXT, Payment_Method TEXT, receipt_review TEXT, receipt_auto_at INT,
+ CREATE TABLE payment_report (id INT, receipt_scan TEXT, receipt_risk TEXT, receipt_ref TEXT, receipt_hash TEXT, receipt_origin TEXT, Payment_Method TEXT, receipt_review TEXT, receipt_auto_at INT,
     fulfillment_status TEXT, fee_amount INT, gross_amount INT, receipt_credit INT, at_updated TEXT, delivery_order_amount INT,
-    order_type TEXT, receipt_blocked INT, receipt_suspended INT, receipt_reversed INT, id_user INT, payment_Status TEXT, price INT, time TEXT);
+    delivery_updated_at INT, order_type TEXT, receipt_blocked INT, receipt_suspended INT, receipt_reversed INT, id_user INT, payment_Status TEXT, price INT, time TEXT);
  CREATE TABLE digipay_verified_transaction (payment_id INT);
  INSERT INTO user (id, Balance) VALUES (99, 0); CREATE TABLE config (scope TEXT, name TEXT, value TEXT)');
 $pdo->exec("UPDATE user SET username='sky', User_Status='active', agent='f' WHERE id=99");

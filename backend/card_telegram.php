@@ -28,7 +28,7 @@ function cardLabels(bool $fa): array
         'manual'=>['رسید ردشده نیاز به بررسی دستی دارد. رسید جعلی مانع تأیید خودکار بعدی می‌شود.','A rejection requires manual review. Fraud disables future automatic approval.'],
         'input'=>['عدد وارد کنید','Enter a number'], 'credit'=>['اعتبار ثبت شده','Recorded wallet credit'],
     ];
-    return array_map(static fn($v)=>$v[$fa ? 0 : 1],$pairs);
+    return cardRiskLabels($fa) + array_map(static fn($v)=>$v[$fa ? 0 : 1],$pairs);
 }
 
 function cardButton(string $title, string $action): array
@@ -48,6 +48,9 @@ function cardTelegramMenu(string $admin): void
     foreach (['minutes','minimum','maximum','daily','pending'] as $key) {
         $rows[] = [cardButton($l[$key === 'pending' ? 'limit' : $key] . ' · ' . $policy[$key], 'set:' . $key)];
     }
+    $rows[] = [cardButton($l['limits'],'limits'),cardButton($l['checks'],'checks')];
+    $rows[] = [cardButton($l['held'],'list:held:0'),cardButton($l['flagged'],'list:flagged:0')];
+    $rows[] = [cardButton($l['report'],'report'),cardButton($l['restricted'],'restricted:0')];
     $rows[] = [['text'=>$l['exceptions'],'callback_data'=>'paygwopt-excludeUserAutoConfirm']];
     $rows[] = [cardButton($l['pending'],'list:pending:0'),cardButton($l['fraud'],'list:fraud:0')];
     $rows[] = [cardButton($l['verified'],'list:verified:0'),['text'=>$l['back'],'callback_data'=>'paygwlist']];
@@ -56,12 +59,23 @@ function cardTelegramMenu(string $admin): void
 
 function cardSummary(PDO $db, array $p, array $l): string
 {
-    return $l['title'] . ' #' . $p['id'] . ' · ' . $l[$p['receipt_review']]
+    $count = cardVerifiedCount($db,(string)$p['id_user']);
+    $tier = cardRestricted($db,(string)$p['id_user']) ? 'restricted' : cardTier($count,cardPolicy());
+    $held = $p['receipt_origin']==='hold';
+    $text = $l['title'] . ' #' . $p['id'] . ' · ' . $l[$held ? 'held' : $p['receipt_review']]
         . "\n" . $l['customer'] . ' ' . $p['id_user'] . ' · ' . $l['amount'] . ' ' . number_format(cardAmount($p))
-        . "\n" . $l['count'] . ' ' . cardVerifiedCount($db, $p['id_user'])
-        . ' · ' . $l['credit'] . ' ' . number_format($p['receipt_credit'])
-        . "\n" . $l['minutes'] . ' ' . (int)(($p['receipt_auto_at'] - strtotime($p['at_updated'])) / 60)
-        . "\n" . date('Y-m-d H:i:s', $p['receipt_auto_at']) . ' · ' . $p['fulfillment_status'];
+        . "\n" . $l['tier'] . ' ' . ($l[$tier.'_tier'] ?? $l[$tier]) . ' · ' . $l['count'] . ' ' . $count
+        . "\n" . ($l[cardKind($p) ?? 'category']) . ' · ' . $l['credit'] . ' ' . number_format($p['receipt_credit']);
+    if ($held) {
+        $text .= "\n" . $p['at_updated'] . "\n" . $l['manual_hint'];
+        if (!empty($p['receipt_risk'])) $text .= "\n⚠ " . ($l[$p['receipt_risk']] ?? $l['flagged']);
+    } else {
+        $text .= "\n" . $l['minutes'] . ' ' . (int)(($p['receipt_auto_at'] - strtotime($p['at_updated'])) / 60)
+            . "\n" . date('Y-m-d H:i:s', $p['receipt_auto_at']) . ' · ' . $p['fulfillment_status'];
+    }
+    $scan = json_decode((string)($p['receipt_scan'] ?? ''),true);
+    if (isset($scan['last4']) || isset($scan['amount']) || isset($scan['date'])) $text .= "\nOCR · " . ($scan['date'] ?? '—') . ' · ' . ($scan['amount'] ?? '—') . ' · …' . ($scan['last4'] ?? '—');
+    return $text;
 }
 
 function cardSendReview(PDO $db, string $admin, array $p, array $l): void
@@ -77,12 +91,13 @@ function cardSendReview(PDO $db, string $admin, array $p, array $l): void
 
 function cardNotify(PDO $db, int $id, string $owner, string $chat, $topic): void
 {
-    $p = cardReceipt($db,$id);
+    $p = cardViewReceipt($db,$id);
     if (!$p) return;
     $lang = cardQuery($db,'SELECT lang FROM user WHERE id=?',[$owner])->fetchColumn();
     $l = cardLabels(!$lang || $lang === 'fa');
     if ($owner !== '') cardSendReview($db,$owner,$p,$l);
     if (!isTelegramChatIdEmpty($chat) && $chat !== $owner) {
+        unset($p['receipt_scan']);
         telegram('sendmessage',['chat_id'=>$chat,'message_thread_id'=>$topic,'text'=>cardSummary($db,$p,$l)]);
     }
 }
@@ -98,17 +113,39 @@ function cardTelegramHandle(PDO $db, string $admin, string $data, string $text, 
     };
     if ($data !== '') telegram('answerCallbackQuery',['callback_query_id'=>$callback_query_id]);
     step('home',$admin);
+    $fields = cardRiskFields();
+    if ($data==='cr:report') {
+        $reply(cardReport($db,$l));
+        return;
+    }
+    if (preg_match('/^cr:restricted:(\d{1,8})$/D',$data,$m)) {
+        $ids = cardRestrictedList($db,(int)$m[1]);
+        $rows = count($ids)>10 ? [[cardButton($l['next'],'restricted:'.((int)$m[1]+10))]] : [];
+        $reply($l['restricted']."\n".($ids ? implode("\n",array_slice($ids,0,10)) : $l['empty']),$rows);
+        return;
+    }
+    if (in_array($data,['cr:limits','cr:checks'],true)) {
+        $policy = cardPolicy();
+        $rows = [];
+        foreach ($fields as $key=>[$default,$min,$max]) {
+            if (in_array($key,['regular','trusted','new_cap','basic_cap','regular_cap','trusted_cap','day_amount','exposure'],true) !== ($data==='cr:limits')) continue;
+            $value = $max===1 ? $l[$policy[$key] ? 'on':'off'] : number_format($policy[$key]);
+            $rows[] = [cardButton($l[$key].' · '.$value,'set:'.$key)];
+        }
+        $reply($l['units']."\n".$l['ocr_note']."\n".$l['switch_hint'],$rows);
+        return;
+    }
     if (preg_match('/^cr:mode:(all|off|returning)$/D',$data,$m)) {
         if (!cardSavePolicy($db,['mode'=>$m[1]] + cardPolicy(),$actor)) $reply($l['failed']);
-    } elseif (preg_match('/^cr:set:(minimum|maximum|minutes|daily|pending)$/D',$data,$m)) {
+    } elseif (preg_match('/^cr:set:([a-z_]+)$/D',$data,$m) && isset(cardPolicy()[$m[1]]) && $m[1]!=='mode') {
         step('cr_input_' . $m[1],$admin);
-        $reply($l[$m[1] === 'pending' ? 'limit' : $m[1]] . "\n" . $l['input']);
+        $reply($l[$m[1] === 'pending' ? 'limit' : $m[1]] . "\n" . $l['input'] . (isset($fields[$m[1]]) ? ' ('.$fields[$m[1]][1].'–'.$fields[$m[1]][2].')' : ''));
         return;
-    } elseif ($data === '' && preg_match('/^cr_input_(minimum|maximum|minutes|daily|pending)$/D',$step,$m)) {
+    } elseif ($data === '' && preg_match('/^cr_input_([a-z_]+)$/D',$step,$m) && isset(cardPolicy()[$m[1]]) && $m[1]!=='mode') {
         $ok = cardSavePolicy($db,[$m[1]=>convertPersianNumbersToEnglish(trim($text))] + cardPolicy(),$actor);
         $reply($l[$ok ? 'saved':'failed']);
         return;
-    } elseif (preg_match('/^cr:list:(pending|verified|fraud):(\d{1,8})$/D',$data,$m)) {
+    } elseif (preg_match('/^cr:list:(pending|verified|fraud|held|flagged):(\d{1,8})$/D',$data,$m)) {
         $offset = (int)$m[2];
         $payments = cardQueue($db,$m[1],$offset);
         $rows = [];
@@ -120,7 +157,7 @@ function cardTelegramHandle(PDO $db, string $admin, string $data, string $text, 
         return;
     } elseif (preg_match('/^cr:(show|history|ask:(?:verify|fraud|reverse|block|suspend)|do:(?:verify|fraud|reverse|block|suspend)):(\d+)$/D',$data,$m)) {
         $id = (int)$m[2];
-        $p = cardReceipt($db,$id);
+        $p = cardViewReceipt($db,$id);
         if (!$p) { $reply($l['failed']); return; }
         if ($m[1] === 'history') {
             $lines = [$l['history'] . ' · ' . $p['id_user']];

@@ -23,9 +23,16 @@ jobs:
       - uses: shivammathur/setup-php@5f1304b0609e3fa262f44beac993bd4bafd5ce26 # v2
         with:
           php-version: ${{ matrix.php }}
-          extensions: mbstring, pdo_sqlite
+          extensions: mbstring, pdo_sqlite, gd
           coverage: none
       - name: Check PHP syntax
         run: git ls-files -z '*.php' | xargs -0 -r php -l
+      - name: Install local receipt reader for the synthetic OCR test
+        if: matrix.php == '8.3'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-fas tesseract-ocr-eng fonts-dejavu-core
       - run: php .github/tests/backend.php
+        env:
+          CHECK_RECEIPT_OCR: ${{ matrix.php == '8.3' && '1' || '0' }}
       - run: php .github/tests/regression.php

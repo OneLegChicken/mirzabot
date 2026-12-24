@@ -113,6 +113,39 @@ cardTelegramMenu('202');
 $keys = json_decode($messages[0][1]['reply_markup'],true)['inline_keyboard'];
 expectBackend($keys[2][0]['callback_data'],'cr:mode:returning');
 expectBackend(str_contains($keys[2][0]['text'],'برای همه به جز خرید اول'),true);
+expectBackend($keys[8][0]['callback_data'],'cr:limits');
+expectBackend($keys[9][1]['callback_data'],'cr:list:flagged:0');
+$policy = cardPolicy();
+expectBackend($policy['wallet'],0);
+expectBackend(array_map(fn($n)=>cardTier($n,$policy),[0,1,2,3,9,10]),['new','basic','basic','regular','regular','trusted']);
+expectBackend(cardKind(['order_type'=>'extend_user']),'renew');
+expectBackend(cardKind(['order_type'=>'topup']),'wallet');
+expectBackend(cardKind(['order_type'=>'trial']),null);
+$parsed = cardParseText("مبلغ: ۱٬۲۳۰٬۰۰۰ ریال\nکد پیگیری: ۱۲۳۴۵۶۷۸\n۱۴۰۵/۰۱/۰۲");
+expectBackend($parsed,['amount'=>123000,'date'=>'1405-01-02','last4'=>'5678','ref'=>hash('sha256','bank:12345678')]);
+expectBackend(cardParseText('Amount 500 toman 2026-03-04 Ref 123456')['amount'],500);
+expectBackend(cardParseText('1234567890123456')['ref'],null);
+expectBackend(cardAnalyze('not an image',false),[]);
+if (getenv('CHECK_RECEIPT_OCR')==='1') {
+    $fixture = imagecreatetruecolor(1200,480);
+    imagefill($fixture,0,0,imagecolorallocate($fixture,255,255,255));
+    foreach (['Amount 125000 toman','Reference 85642379','2026-12-24'] as $i=>$line) {
+        imagettftext($fixture,38,0,60,100+120*$i,0,'/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',$line);
+    }
+    $ocr = cardParseText(cardLocalText($fixture));
+    expectBackend($ocr['amount'],125000);
+    expectBackend($ocr['date'],'2026-12-24');
+    expectBackend($ocr['last4'],'2379');
+    echo "Local receipt OCR passed\n";
+}
+$image = imagecreatetruecolor(180,160);
+imagefilledrectangle($image,0,0,85,159,imagecolorallocate($image,255,255,255));
+ob_start();
+imagejpeg($image);
+$sample = ob_get_clean();
+expectBackend(strlen(cardAnalyze($sample,false)['hash']),16);
+expectBackend(cardAnalyze($sample,false)['hash']===str_repeat('0',16),false);
+
 $pdo = new PDO('sqlite::memory:');
 $pdo->exec("CREATE TABLE payment_report (id INTEGER, id_user INTEGER, receipt_origin TEXT, receipt_review TEXT,
     Payment_Method TEXT,payment_Status TEXT, receipt_credit INT,receipt_suspended INT,receipt_blocked INT,

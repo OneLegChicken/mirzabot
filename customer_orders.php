@@ -303,9 +303,14 @@ function saveCustomerPaymentReceipt(PDO $pdo, array $payment, string $owner, ?st
         // Pin a first receipt to manual review even if another order finishes during the timer.
         if ($payment['Payment_Method'] === 'cart to cart') {
             $policy = cardPolicy();
-            if ($policy['mode'] === 'off' || !cardHistoryAllows($pdo, $owner, $policy)) {
-                cardQuery($pdo, "UPDATE payment_report SET receipt_origin='hold' WHERE id=?", [$payment['id']]);
-            }
+            $kind = cardKind($payment);
+            $manual = !$kind || !$policy[$kind];
+            $hold = $manual || $policy['mode'] === 'off' || !card_autoconfirm_allowed($owner)
+                || !cardHistoryAllows($pdo,$owner,$policy);
+            $scan = $policy['similarity'] || $policy['ocr'] ? 'queued' : null;
+            cardQuery($pdo, "UPDATE payment_report SET receipt_scan=?,receipt_hash=NULL,receipt_ref=NULL,
+                receipt_origin=CASE WHEN ?=1 THEN 'hold' ELSE receipt_origin END WHERE id=?",
+                [$scan,(int)$hold,$payment['id']]);
         }
         if ($receiptFileId !== null && $receiptFileId !== '') {
             $insert = $pdo->prepare('INSERT INTO payment_receipt_photo (photo_key, payment_id) VALUES (UNHEX(?), ?)

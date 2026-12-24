@@ -108,7 +108,8 @@ verify($ManagePanel->RemoveUser('local','demo')['status'] === 'successful'
 // Timed card approvals share the production payment, review and delivery transactions.
 require_once 'backend/card_telegram.php';
 $pdo->exec("INSERT INTO user (id,username) VALUES (303,'newbuyer')");
-$policy = ['mode'=>'returning','minutes'=>15,'daily'=>2,'pending'=>1,'minimum'=>1,'maximum'=>1000];
+$policy = ['mode'=>'returning','minutes'=>15,'daily'=>2,'pending'=>1,'minimum'=>1,'maximum'=>1000,'wallet'=>1,'similarity'=>0,'burst'=>10];
+verify(!cardSavePolicy($pdo,['regular'=>1]+$policy,'test') && !cardSavePolicy($pdo,['wallet'=>2]+$policy,'test'), 'invalid thresholds and toggles rejected');
 verify(!cardSavePolicy($pdo,['daily'=>0]+$policy,'test') && cardSavePolicy($pdo,$policy,'test'), 'validate review settings');
 function submitCard($id,$unique) {
     global $pdo;
@@ -124,23 +125,58 @@ verify(cardVerifiedCount($pdo,'303')===0, 'topup cannot establish trust');
 $pdo->exec("UPDATE payment_report SET order_type='buy',delivery_order_amount=1000 WHERE id=50");
 verify(cardVerifiedCount($pdo,'303')===1, 'fulfilled manual purchase establishes trust');
 submitCard(51,'first-card');
-verify(!cardAutoClaim($pdo,51,$now,'timer'), 'same unique photo blocked');
+verify(cardDuplicate($pdo,payment(51)), 'same unique photo blocked');
 submitCard(52,'second-card');
 submitCard(53,'third-card');
 submitCard(54,'fourth-card');
+$check = payment(52);
+foreach (['wallet'=>[0,'category'],'burst'=>[3,'surge'],'basic_cap'=>[999,'tier_cap'],
+    'day_amount'=>[999,'day_amount'],'exposure'=>[999,'exposure'],'similarity'=>[1,'unreadable']] as $key=>[$value,$reason]) {
+    verify(cardRiskReason($pdo,$check,[$key=>$value]+cardPolicy(),$now)===$reason,'held by '.$key);
+}
 verify(!cardAutoClaim($pdo,52,time(),'timer'), 'wait for delay');
 $pdo->exec('UPDATE payment_report SET fee_amount=1 WHERE id=52');
-verify(!cardAutoClaim($pdo,52,$now,'timer'), 'amount limit includes fee');
+verify(cardRiskReason($pdo,payment(52),cardPolicy(),$now)==='maximum', 'amount limit includes fee');
 $pdo->exec('UPDATE payment_report SET fee_amount=0 WHERE id=52');
 verify(cardAutoClaim($pdo,52,$now,'timer') && !cardAutoClaim($pdo,52,$now,'timer'), 'single timed approval');
+verify(cardRiskReason($pdo,payment(53),['day_amount'=>1999]+cardPolicy(),$now)==='day_amount', 'daily gross across orders');
+verify(cardRiskReason($pdo,payment(53),['exposure'=>1999]+cardPolicy(),$now)==='exposure', 'pending gross across orders');
 verify(!cardAutoClaim($pdo,53,$now,'timer') && count(cardQueue($pdo,'pending',0))===1, 'pending cap');
 verify(cardReview($pdo,52,'verify','test') && !cardReview($pdo,52,'fraud','test'), 'review is final');
+verify(cardRiskReason($pdo,payment(53),['exposure'=>1000]+cardPolicy(),$now)===null, 'verification frees outstanding allowance');
 verify(cardAutoClaim($pdo,53,$now,'timer'), 'next approval after review');
 preparePaymentDelivery($pdo,53,$textbotlang);
 verify((int)payment(53)['receipt_credit']===1000 && in_array('fraud',cardActions(payment(53)),true), 'track actual wallet credit');
-verify(cardSavePolicy($pdo,['pending'=>2]+$policy,'test') && !cardAutoClaim($pdo,54,$now,'timer'), 'rolling daily cap');
+verify(cardSavePolicy($pdo,['pending'=>2]+$policy,'test') && cardRiskReason($pdo,payment(54),cardPolicy(),$now)==='daily', 'rolling daily cap');
 verify(cardReview($pdo,53,'fraud','test') && cardReview($pdo,53,'reverse','test')
     && !cardReview($pdo,53,'reverse','test') && (int)row('SELECT Balance FROM user WHERE id=303')['Balance']===0, 'reverse only once');
 verify(cardSavePolicy($pdo,['mode'=>'all','daily'=>3]+$policy,'test') && !cardAutoClaim($pdo,54,$now,'timer'), 'fraud excludes all modes');
 verify(cardReview($pdo,53,'block','test') && row('SELECT User_Status FROM user WHERE id=303')['User_Status']==='block', 'block customer');
 verify(row("SELECT COUNT(*) AS n FROM panel_audit WHERE event_name='receipt.reverse'")['n']==1, 'single reversal audit');
+
+verify(cardRestricted($pdo,'303') && count(cardRestrictedList($pdo,0))===1, 'fraud restriction list');
+verify(cardSavePolicy($pdo,['mode'=>'all','wallet'=>0,'similarity'=>1,'ocr'=>1]+$policy,'test'), 'separate wallet policy');
+$pdo->exec("INSERT INTO user (id,username) VALUES (404,'buyer2')");
+function submitScan($id,$kind) {
+    global $pdo;
+    cardQuery($pdo,"INSERT INTO payment_report (id,id_user,id_order,price,Payment_Method,payment_Status,order_type)
+        VALUES (?,404,?,1000,'cart to cart','Unpaid',?)",[$id,'card'.$id,$kind]);
+    verify(saveCustomerPaymentReceipt($pdo,payment($id),'404',null,'photo'.$id,'unique'.$id),'save scan '.$id);
+}
+submitScan(60,'topup');
+verify(payment(60)['receipt_origin']==='hold','wallet manual even in Everyone mode');
+submitScan(61,'buy');
+submitScan(62,'extend_user');
+$scan = ['hash'=>'aaaaaaaaaaaaaaaa','ref'=>hash('sha256','bank:123456'),'amount'=>1000,'date'=>date('Y-m-d',$now),'last4'=>'3456'];
+verify(!cardStoreScan($pdo,['receipt_file_id'=>'replaced']+payment(61),$scan),'ignore stale scan');
+verify(cardStoreScan($pdo,payment(61),$scan),'store current scan');
+verify(cardScanReason($pdo,payment(61),cardPolicy(),$now)===null,'valid OCR evidence');
+verify(cardScanReason($pdo,['price'=>2000]+payment(61),cardPolicy(),$now)==='mismatch','amount mismatch');
+verify(cardStoreScan($pdo,payment(62),['hash'=>'aaaaaaaaaaaaaaab']+$scan),'store second scan');
+verify(cardScanReason($pdo,['receipt_ref'=>null]+payment(62),cardPolicy(),$now)==='similar','near duplicate image');
+verify(!cardAutoClaim($pdo,62,$now,'timer',$notice) && $notice==='reference','duplicate reference alerts owner');
+verify(!cardAutoClaim($pdo,62,$now,'timer',$secondNotice) && $secondNotice===null,'hold is idempotent');
+verify(count(cardQueue($pdo,'flagged',0))===1 && cardRestricted($pdo,'404'),'flagged queue and temporary restriction');
+verify(cardActions(payment(62))===[] && !cardReview($pdo,62,'verify','test'),'hold cannot bypass manual approval');
+verify(!cardAutoClaim($pdo,61,$now,'timer'),'suspicion prevents another pending approval');
+verify(str_contains(cardSummary($pdo,payment(62),cardLabels(false)),'Repeated reference'),'explain alert');

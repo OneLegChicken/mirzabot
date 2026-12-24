@@ -38,10 +38,28 @@ These grants govern only the web panel. They do not change Telegram roles, API a
 Before upgrading, back up the database, pause payment processing and run the existing schema updater (`db/bootstrap.php`) with the new files before resuming the bot and cron. Review Settings → Receipt review as the panel owner or open تأیید خودکار کارت به کارت in the private Telegram administrator menu.
 
 - New installations start off. Existing installations inherit the previous switch and delay. An enabled legacy switch starts in **برای همه به جز خرید اول**. Choose **برای همه** explicitly to include new customers. The separate offline cryptocurrency switch in web settings retains its previous value and delay.
-- Defaults are 15 minutes on new installations, one verified purchase in returning mode, two approvals per customer in a rolling 24 hours and one pending review. Set a maximum amount including fees before enabling. Zero means unlimited. The cron job skips receipts more than an hour past the timer.
+- Defaults are 15 minutes on new installations, one verified purchase in returning mode, two approvals per customer in a rolling 24 hours and one pending review. The legacy maximum includes fees. Zero removes only that global ceiling. Tier and rolling limits still apply. The cron job skips receipts more than an hour past the timer.
 - Only completed paid purchases with recorded manual approval, verified review or recognized gateway evidence count. Wallet loads, refunds and ambiguous older records do not count. Receipts held at submission stay manual. Existing exclusions and allowlists still apply. A rejection requires a later successful manual card review.
 - Timed approval releases the order or wallet credit **before bank reconciliation**. Telegram file identifiers catch reused photos but cannot detect edited images. Compare the receipt to the bank statement, then verify or mark fraud. The owner receives a Telegram notification and can also use the pending queue.
 - Fraud stops future auto-approval. Blocking the user, suspending the linked service and reversing recorded wallet credit are separate confirmed actions. Reversal requires sufficient funds. If provider confirmation fails, check service status before retrying. Actions are logged in the panel audit history.
+
+### Phase 7.1 payment safeguards
+
+The schema updater adds four nullable payment fields for the scan summary, reference digest, image fingerprint and hold reason. Upgrade the worker and both administration interfaces together. Existing limits, mode and delay remain in effect alongside the new controls. Review the following defaults before restarting scheduled approvals.
+
+| Verified purchases | Trust level | Per-receipt cap in tomans |
+|---|---|---:|
+| 0 | New, Everyone mode only | 50,000 |
+| 1–2 | Basic | 100,000 |
+| 3–9 | Regular | 300,000 |
+| 10+ | Trusted | 500,000 |
+
+- Adjust thresholds and caps in **Receipt review** or the private Telegram administrator menu. The minimum, regular and trusted thresholds must increase. Purchases and renewals (including add-ons) have independent switches. Wallet deposits start in manual mode even for trusted customers.
+- Per customer, at most 500,000 tomans may be automatically approved in a rolling day and at most 300,000 may await review at once. These limits include fees. A zero tier, day or outstanding cap requires manual review. Five submitted orders within an hour trigger a volume warning. Adjust the defaults to your own risk tolerance.
+- The owner can inspect flagged receipts, manual holds, restricted accounts and queue counts. Decide held payments from their original Telegram approval messages after bank reconciliation. Suspected reuse, inconsistent amount/date or unusual volume suspends automatic approval until a qualifying manual card payment is fulfilled. Confirmed fraud remains excluded.
+- Image similarity uses PHP GD on Telegram JPEG photos and a 64-bit difference hash. The default threshold is four differing bits. Similar templates can trigger false positives. Edited photos can evade detection. Missing required image checks lead to manual review.
+- Local OCR is opt-in. It requires Linux, PHP proc_open, /usr/bin/timeout and /usr/bin/tesseract with English and Persian language data. It checks a labeled numeric reference, a labeled amount in tomans or rials and a Gregorian or Jalali date from today or yesterday. Reference reuse detection requires extracted references. The scanner stores a digest, masked suffix and parsed fields, never the full OCR text. No external OCR service receives the images.
+- The scheduled scanner handles up to four new submissions per run. It does not backfill historical photos. Incomplete mandatory checks cannot release payments. No scan confirms bank settlement.
 
 ## 📚 Contents
 

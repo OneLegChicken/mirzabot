@@ -5,7 +5,7 @@ $fa = $panelLang === 'fa';
 $l = cardLabels($fa);
 $esc = static fn($s)=>htmlspecialchars((string)$s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $policy = cardPolicy();
-$states = ['pending','fraud','verified'];
+$states = ['pending','held','flagged','fraud','verified'];
 $state = in_array($_GET['state'] ?? '',$states,true) ? $_GET['state'] : 'pending';
 $offset = min(10000000,max(0,(int)($_GET['offset'] ?? 0)));
 $receipts = cardQueue($pdo,$state,$offset);
@@ -24,6 +24,18 @@ $credentials = static function() use ($factor,$securityText,$esc,$fa) { ?>
     <div class="card-body" style="display:grid;gap:14px">
         <h2 class="card-title"><?= $l['title'] ?> · <?= $l[$policy['mode']] ?></h2>
         <p><?= $l['warning'] ?> <?= $l['manual'] ?></p>
+        <p><?= $esc(cardReport($pdo,$l)) ?></p>
+        <?php $page = max(0,min(100000,(int)($_GET['restricted_page'] ?? 0)));
+        $ids = cardRestrictedList($pdo,$page*10); ?>
+        <details <?= $page ? 'open':'' ?>>
+            <summary style="cursor:pointer"><?= $l['restricted'] ?></summary>
+            <?php foreach (array_slice($ids,0,10) as $uid): ?>
+                <a class="btn btn-ghost" href="user.php?id=<?= (int)$uid ?>"><?= $esc($uid) ?></a>
+            <?php endforeach ?>
+            <?php if (!$ids) echo '—'; ?>
+            <?php if ($page): ?><a href="?tab=receipts&amp;restricted_page=<?= $page-1 ?>"><?= $l['back'] ?></a><?php endif ?>
+            <?php if (count($ids)>10): ?><a href="?tab=receipts&amp;restricted_page=<?= $page+1 ?>"><?= $l['next'] ?></a><?php endif ?>
+        </details>
         <details>
             <summary style="cursor:pointer"><?= $l['menu'] ?> · <?= $l['minutes'] ?> <?= $policy['minutes'] ?></summary>
             <form method="post" style="display:grid;gap:14px;margin-top:16px">
@@ -37,6 +49,22 @@ $credentials = static function() use ($factor,$securityText,$esc,$fa) { ?>
                     <?php foreach (['minutes'=>1440,'minimum'=>1000,'maximum'=>2147483647,'daily'=>100,'pending'=>100] as $field=>$max): ?>
                         <label><?= $l[$field==='pending'?'limit':$field] ?>
                             <input class="input" type="number" dir="ltr" name="<?= $field ?>" required min="<?= $field==='maximum'?0:1 ?>" max="<?= $max ?>" value="<?= $policy[$field] ?>">
+                        </label>
+                    <?php endforeach ?>
+                </div>
+                <h3><?= $l['limits'] ?> · <?= $l['checks'] ?></h3>
+                <p><?= $l['units'] ?> <?= $l['ocr_note'] ?> <?= $l['switch_hint'] ?></p>
+                <div style="display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr))">
+                    <?php foreach (cardRiskFields() as $key=>[$default,$min,$max]): ?>
+                        <label><?= $l[$key] ?>
+                            <?php if ($max===1): ?>
+                                <select class="input" name="<?= $key ?>">
+                                    <option value="0"><?= $l['off'] ?></option>
+                                    <option value="1" <?= $policy[$key] ? 'selected':'' ?>><?= $l['on'] ?></option>
+                                </select>
+                            <?php else: ?>
+                                <input class="input" name="<?= $key ?>" type="number" dir="ltr" required min="<?= $min ?>" max="<?= $max ?>" value="<?= $policy[$key] ?>">
+                            <?php endif ?>
                         </label>
                     <?php endforeach ?>
                 </div>

@@ -20,11 +20,18 @@ $paymentreports = config_get('topic', "paymentreport");
 $textbotlang = languagechange();
 require_once dirname(__DIR__) . '/backend/card_telegram.php';
 $timecheck = max(1, (int)($setting['timeauto_not_verify'] ?? 15)) * 60;
+$policy = cardPolicy();
+if ($policy['mode'] !== 'off' && ($policy['similarity'] || $policy['ocr'])) {
+    cardScanBatch($pdo,$policy);
+}
 $stmt = $pdo->prepare("SELECT * FROM payment_report WHERE payment_Status = 'waiting' AND (Payment_Method = 'cart to cart' OR Payment_Method = 'arze digital offline') AND bottype IS NULL");
 $stmt->execute();
 while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
     if ($row['Payment_Method'] === 'cart to cart') {
-        $claimed = cardAutoClaim($pdo, (int)$row['id'], time(), $textbotlang['common']['labels']['autoConfirmedByBot']);
+        if ($row['receipt_origin'] !== null) continue;
+        $alert = null;
+        $claimed = cardAutoClaim($pdo, (int)$row['id'], time(), $textbotlang['common']['labels']['autoConfirmedByBot'],$alert);
+        if ($alert !== null && $alert !== 'category') cardNotify($pdo,(int)$row['id'],(string)$adminnumber,'',null);
         if (!$claimed) continue;
         try {
             DirectPayment($claimed['id_order'], '../images.jpg');
