@@ -46,14 +46,22 @@ function addBalance($userId, $amount)
 function consumeDiscountCode($code, $userId): bool
 {
     global $pdo;
-    $stmt = $pdo->prepare("UPDATE discountsell SET usedDiscount = CAST(usedDiscount AS UNSIGNED) + 1 WHERE codeDiscount = ? AND CAST(usedDiscount AS UNSIGNED) < CAST(limitDiscount AS UNSIGNED)");
-    $stmt->execute([$code]);
-    clearSelectCache('discountsell');
-    if ($stmt->rowCount() !== 1) {
-        return false;
+    $pdo->beginTransaction();
+    try {
+        $rows=promoSql($pdo,'SELECT * FROM discountsell WHERE codeDiscount=?'.promoLock($pdo),[$code])->fetchAll(PDO::FETCH_ASSOC);
+        if (count($rows)!==1) return false;
+        $row=$rows[0];
+        $uses=promoSql($pdo,'SELECT COUNT(*) FROM giftcodeconsumed WHERE id_user=? AND code=?',[$userId,$code])->fetchColumn();
+        if ($uses>=(int)$row['useuser'] || (int)$row['usedDiscount']>=(int)$row['limitDiscount']
+            || ((int)$row['time'] && time()>=(int)$row['time'])) return false;
+        promoSql($pdo,'UPDATE discountsell SET usedDiscount=usedDiscount+1 WHERE id=?',[$row['id']]);
+        promoSql($pdo,'INSERT INTO giftcodeconsumed (id_user,code) VALUES (?,?)',[$userId,$code]);
+        $pdo->commit();
+        clearSelectCache('discountsell');
+        return true;
+    } finally {
+        if ($pdo->inTransaction()) $pdo->rollBack();
     }
-    $pdo->prepare("INSERT INTO giftcodeconsumed (id_user, code) VALUES (?, ?)")->execute([$userId, $code]);
-    return true;
 }
 function releaseDiscountCode($code, $userId): void
 {
@@ -75,6 +83,11 @@ function cancelPendingGatewayOrders($id_user): void
     global $pdo;
     $pendingInvoice = "id_user = ? AND Status = 'unpaid' AND NOT EXISTS (SELECT 1 FROM payment_report pr WHERE pr.id_order = invoice.id_payment AND pr.payment_Status IN ('Unpaid', 'waiting', 'paid'))";
     $pendingService = "id_user = ? AND status = 'unpaid' AND NOT EXISTS (SELECT 1 FROM payment_report pr WHERE pr.id_order = service_other.id_payment AND pr.payment_Status IN ('Unpaid', 'waiting', 'paid'))";
+    if (promoRules($pdo)) {
+        foreach (promoSql($pdo,"SELECT id_invoice FROM invoice WHERE $pendingInvoice",[$id_user])->fetchAll(PDO::FETCH_COLUMN) as $id) {
+            promoFinish($pdo,'buy:'.$id,false);
+        }
+    }
     $stmt = $pdo->prepare("SELECT discount_code FROM invoice WHERE $pendingInvoice AND discount_code IS NOT NULL AND discount_code != ''");
     $stmt->execute([$id_user]);
     foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $code) {
@@ -83,6 +96,8 @@ function cancelPendingGatewayOrders($id_user): void
     $stmt = $pdo->prepare("SELECT value FROM service_other WHERE $pendingService");
     $stmt->execute([$id_user]);
     foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $value) {
+        $details = json_decode((string)$value,true);
+        if (isset($details['id_order'])) promoFinish($pdo,'renew:'.$details['id_order'],false);
         $code = json_decode((string) $value, true)['discount_code'] ?? '';
         if ($code !== '') {
             releaseDiscountCode($code, $id_user);

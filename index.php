@@ -410,6 +410,10 @@ if ($setting['roll_Status'] == "rolleon" && $user['roll_Status'] == 0 && ($text 
     sendmessage($from_id, $textbotlang['textbot']['rules'], $confrimrolls, 'html');
     return;
 }
+$promoToken = null;
+if (preg_match('/^(confirmandgetservice(?:Discount)?|confirmserivce|confirmserdiscount):([a-f0-9]{16})$/D', (string)$datain, $promoMatch)) {
+    [, $datain, $promoToken] = $promoMatch;
+}
 if ($text == $textbotlang['keyboard']['acceptRules'] or $datain == "acceptrule") {
     deletemessage($from_id, $message_id);
     sendmessage($from_id, $textbotlang['users']['Rules'], $keyboard, 'html');
@@ -1795,13 +1799,11 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             ]
         ]
     ]);
-    if (intval($user['pricediscount']) != 0) {
-        $result = ($product['price_product'] * $user['pricediscount']) / 100;
-        $pricelastextend = number_format(round($product['price_product'] - $result, 0));
-    } else {
-        $pricelastextend = $product['price_product'];
-    }
+    $quote = promoQuote($pdo,$user,$product,$marzban_list_get,'renew');
+    $pricelastextend = number_format($quote['net']);
+    $keyboardextend = str_replace('confirmserivce','confirmserivce:'.$quote['token'],$keyboardextend);
     $textextend = sprintf($textbotlang['users']['extend']['invoiceCreated'], $nameloc['username'], $product['name_product'], $pricelastextend, $product['Service_time'], $product['Volume_constraint'], $product['note'], $user['Balance']);
+    $textextend .= promoCaption($quote);
     if ($user['step'] == "getvolumecustomuserforextend") {
         sendmessage($from_id, $textextend, $keyboardextend, 'HTML');
     } else {
@@ -1857,13 +1859,12 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             return;
         }
     }
-    sendmessage($from_id, strtr($textbotlang['users']['Discount']['applied'], ['{discount_price}' => $SellDiscountlimit['price']]), $keyboard, 'HTML');
     $eextraprice = json_decode($marzban_list_get['pricecustomvolume'], true);
     $custompricevalue = $eextraprice[$user['agent']];
     $eextraprice = json_decode($marzban_list_get['pricecustomtime'], true);
     $customtimevalueprice = $eextraprice[$user['agent']];
     if ($nameloc['name_product'] == $textbotlang['users']['customSellVolume']['btnVolume'] || $nameloc['name_product'] == $textbotlang['users']['customSellVolume']['btnService']) {
-        $info_product['code_product'] = "pre";
+        $info_product['code_product'] = 'customvolume';
         $info_product['name_product'] = $nameloc['name_product'];
         $info_product['price_product'] = ($userdate['data_limit'] * $custompricevalue) + ($userdate['time'] * $customtimevalueprice);
         $info_product['Service_time'] = $userdate['time'];
@@ -1875,18 +1876,18 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $stmt->execute();
         $info_product = $stmt->fetch(PDO::FETCH_ASSOC);
     }
-    $result = ($SellDiscountlimit['price'] / 100) * $info_product['price_product'];
-    $info_product['price_product'] = $info_product['price_product'] - $result;
-    $info_product['price_product'] = round($info_product['price_product']);
+    $quote = promoQuote($pdo,$user,$info_product,$marzban_list_get,'renew',$SellDiscountlimit);
+    $info_product['price_product'] = $quote['net'];
     if (intval($info_product['Service_time']) == 0)
         $info_product['Service_time'] = $textbotlang['users']['status']['unlimited'];
     if ($info_product['price_product'] < 0)
         $info_product['price_product'] = 0;
     $textextend = sprintf($textbotlang['users']['extend']['invoiceCreated2'], $nameloc['username'], $info_product['name_product'], $info_product['price_product'], $info_product['Service_time'], $info_product['Volume_constraint'], $info_product['note'], $user['Balance']);
+    $textextend .= promoCaption($quote);
     $keyboardextend = json_encode([
         'inline_keyboard' => [
             [
-                ['text' => $textbotlang['users']['extend']['confirm'], 'callback_data' => "confirmserdiscount"],
+                ['text' => $textbotlang['users']['extend']['confirm'], 'callback_data' => 'confirmserdiscount:'.$quote['token']],
             ]
         ]
     ]);
@@ -1913,7 +1914,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $custompricevalue = $eextraprice[$user['agent']];
     $eextraprice = json_decode($marzban_list_get['pricecustomtime'], true);
     $customtimevalueprice = $eextraprice[$user['agent']];
-    $randomString = bin2hex(random_bytes(2));
+    $randomString = bin2hex(random_bytes(12));
     if ($nameloc['name_product'] == $textbotlang['users']['customSellVolume']['btnVolume'] || $nameloc['name_product'] == $textbotlang['users']['customSellVolume']['btnService']) {
         if (($userdata['code_product'] ?? null) !== "customvolume" || !ctype_digit((string) ($userdata['data_limit'] ?? '')) || !ctype_digit((string) ($userdata['time'] ?? ''))) {
             sendmessage($from_id, $textbotlang['users']['extend']['error'], null, 'HTML');
@@ -1969,17 +1970,22 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             sendmessage($from_id, $textbotlang['users']['Discount']['notAllowed'], null, 'HTML');
             return;
         }
-        $pricelastextend = max(0, round($pricelastextend - ($SellDiscountlimit['price'] / 100) * $pricelastextend));
     }
-    if (intval($user['pricediscount']) != 0) {
-        $result = ($pricelastextend * $user['pricediscount']) / 100;
-        $pricelastextend = $pricelastextend - $result;
-        sendmessage($from_id, sprintf($textbotlang['users']['Discount']['discountapplied'], $user['pricediscount']), null, 'HTML');
+    $promoRef = 'renew:'.$randomString;
+    try {
+        $quote = promoQuote($pdo,$user,$prodcut,$marzban_list_get,'renew',
+            $datain === 'confirmserdiscount' ? $SellDiscountlimit : null,$promoRef,$promoToken,message:(string)$message_id);
+    } catch (DomainException $e) {
+        sendmessage($from_id, 'قیمت یا شرایط تخفیف تغییر کرد. لطفاً دوباره فاکتور بگیرید. / Please refresh your invoice.', null, 'HTML');
+        return;
     }
+    $pricelastextend = $quote['net'];
+    $discountApplied = $quote['winner'] === 'coupon' ? $partsdic[1] : null;
     $DataUserOut = $ManagePanel->DataUser($nameloc['Service_location'], $nameloc['username']);
     if ($user['Balance'] < $pricelastextend && $user['agent'] != "n2" && intval($pricelastextend) != 0) {
         $marzbandirectpay = config_get('shop', "statusdirectpabuy");
         if ($marzbandirectpay == "offdirectbuy") {
+            promoFinish($pdo,$promoRef,false);
             $minbalance = json_decode(config_get('pay', "minbalance"), true)[$user['agent']];
             $maxbalance = json_decode(config_get('pay', "maxbalance"), true)[$user['agent']];
             $minbalance = number_format($minbalance);
@@ -1997,7 +2003,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         } else {
             $Balance_prim = $pricelastextend - $user['Balance'];
             cancelPendingGatewayOrders($from_id);
-            $discountApplied = $datain == "confirmserdiscount" ? $partsdic[1] : null;
+            // Only the winning coupon consumes a redemption.
             if ($discountApplied !== null && !consumeDiscountCode($discountApplied, $from_id)) {
                 sendmessage($from_id, $textbotlang['users']['Discount']['notAllowed'], null, 'HTML');
                 return;
@@ -2023,22 +2029,13 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             return;
         }
     }
-    if ($user['agent'] == "f") {
-        $valurcashbackextend = config_get('shop', "chashbackextend");
-    } else {
-        $valurcashbackextend = json_decode(config_get('shop', "chashbackextend_agent"), true)[$user['agent']];
-    }
-    $cashbackextend = 0;
-    if (intval($valurcashbackextend) != 0 and intval($pricelastextend) != 0) {
-        $cashbackextend = ($pricelastextend * $valurcashbackextend) / 100;
-        $pricelastextend = max($pricelastextend - $cashbackextend, 0);
-    }
-    $discountApplied = $datain == "confirmserdiscount" ? $partsdic[1] : null;
+    $cashbackextend = $quote['winner'] === 'renewal' ? $quote['saving'] : 0;
     if ($discountApplied !== null && !consumeDiscountCode($discountApplied, $from_id)) {
         sendmessage($from_id, $textbotlang['users']['Discount']['notAllowed'], null, 'HTML');
         return;
     }
     if (!deductBalance($user, $pricelastextend)) {
+        promoFinish($pdo,$promoRef,false);
         if ($discountApplied !== null) {
             releaseDiscountCode($discountApplied, $from_id);
         }
@@ -2056,6 +2053,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     }
     $extend = $ManagePanel->extend($marzban_list_get['Methodextend'], $prodcut['Volume_constraint'], $prodcut['Service_time'], $nameloc['username'], $prodcut['code_product'], $marzban_list_get['code_panel']);
     if ($extend['status'] == false) {
+        promoFinish($pdo,$promoRef,false);
         addBalance($from_id, $pricelastextend);
         if ($discountApplied !== null) {
             releaseDiscountCode($discountApplied, $from_id);
@@ -2094,6 +2092,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $status = "paid";
     $extend_json = json_encode($extend);
     $stmt->execute([$from_id, $nameloc['username'], $value, $type, $dateacc, $prodcut['price_product'], $extend_json, $status, $pricelastextend]);
+    promoFinish($pdo,$promoRef,true);
     update("invoice", "Status", "active", "id_invoice", $id_invoice);
     if (intval($setting['scorestatus']) == 1 and !in_array($from_id, $admin_ids)) {
         sendmessage($from_id, $textbotlang['users']['affiliates']['pointsEarned2Alt'], null, 'html');
@@ -4068,7 +4067,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     if ($parts[0] == "customvolume") {
         $info_product['Volume_constraint'] = $parts[2];
         $info_product['name_product'] = $textbotlang['users']['customSellVolume']['title'];
-        $info_product['code_product'] = $textbotlang['users']['customSellVolume']['title'];
+        $info_product['code_product'] = 'customvolume';
         $info_product['Service_time'] = $parts[1];
         $info_product['price_product'] = ($parts[2] * $custompricevalue) + ($parts[1] * $customtimevalueprice);
     } else {
@@ -4082,15 +4081,14 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         sendmessage($from_id, $textbotlang['users']['Balance']['confirmError'], $keyboard, 'HTML');
         return;
     }
-    if (intval($user['pricediscount']) != 0) {
-        $resultper = ($info_product['price_product'] * $user['pricediscount']) / 100;
-        $info_product['price_product'] = $info_product['price_product'] - $resultper;
-    }
+    cancelPendingGatewayOrders($from_id);
+    $quote = promoQuote($pdo,$user,$info_product,$marzban_list_get,'buy');
+    $info_product['price_product'] = $quote['net'];
+    $payment = str_replace('confirmandgetservice','confirmandgetservice:'.$quote['token'],$payment);
     $randomString = bin2hex(random_bytes(2));
     $text = strtolower($text);
     $username_ac = generateUsername($from_id, $marzban_list_get['MethodUsername'], $username, $randomString, $text, $marzban_list_get['namecustom'], $user['namecustom']);
     $username_ac = strtolower($username_ac);
-    cancelPendingGatewayOrders($from_id);
     $DataUserOut = $ManagePanel->DataUser($marzban_list_get['name_panel'], $username_ac);
     $random_number = rand(1000000, 9999999);
     if (isset($DataUserOut['username']) || rowExists("invoice", "username", $username_ac)) {
@@ -4114,6 +4112,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         '{userBalance}' => $userBalance
     ];
     $textin = strtr($textbotlang['textbot']['preInvoice'], $replacements);
+    $textin .= promoCaption($quote);
     if (intval($info_product['Volume_constraint']) == 0) {
         $textin = str_replace($textbotlang['common']['units']['gb'], "", $textin);
     }
@@ -4196,9 +4195,6 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             sendmessage($from_id, $textbotlang['users']['Discount']['notAllowed'], null, 'HTML');
             return;
         }
-        $priceproduct = max(0, round($info_product['price_product'] - ($discountcode['price'] / 100) * $info_product['price_product']));
-    } else {
-        $priceproduct = $info_product['price_product'];
     }
     $username_ac = strtolower($user['Processing_value_tow']);
     $DataUserOut = $ManagePanel->DataUser($marzban_list_get['name_panel'], $username_ac);
@@ -4224,12 +4220,16 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             return;
         }
     }
-    if (intval($user['pricediscount']) != 0) {
-        $result = ($priceproduct * $user['pricediscount']) / 100;
-        $priceproduct = $priceproduct - $result;
-        sendmessage($from_id, sprintf($textbotlang['users']['Discount']['discountapplied'], $user['pricediscount']), null, 'HTML');
+    $promoRef = 'buy:'.$randomString;
+    try {
+        $quote = promoQuote($pdo,$user,$info_product,$marzban_list_get,'buy',
+            $datain === 'confirmandgetserviceDiscount' ? $discountcode : null,$promoRef,$promoToken,message:(string)$message_id);
+    } catch (DomainException $e) {
+        sendmessage($from_id, 'قیمت یا شرایط تخفیف تغییر کرد. لطفاً دوباره فاکتور بگیرید. / Please refresh your invoice.', null, 'HTML');
+        return;
     }
-    $discountApplied = $datain == "confirmandgetserviceDiscount" ? $partsdic[0] : null;
+    $priceproduct = $quote['net'];
+    $discountApplied = $quote['winner'] === 'coupon' ? $partsdic[0] : null;
     if ($discountApplied !== null && !consumeDiscountCode($discountApplied, $from_id)) {
         sendmessage($from_id, $textbotlang['users']['Discount']['notAllowed'], null, 'HTML');
         return;
@@ -4258,6 +4258,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             ]);
             Editmessagetext($from_id, $message_id, sprintf($textbotlang['users']['Balance']['insufficientbalance'], $minbalance, $maxbalance), $bakinfos, 'HTML');
             step('getprice', $from_id);
+            promoFinish($pdo,$promoRef,false);
         } else {
             update("invoice", "payable_amount", $Balance_prim, "id_invoice", $randomString);
             update("user", "Processing_value", $Balance_prim, "id", $from_id);
@@ -4270,6 +4271,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         return;
     }
     if (!deductBalance($user, $priceproduct)) {
+        promoFinish($pdo,$promoRef,false);
         if ($discountApplied !== null) {
             releaseDiscountCode($discountApplied, $from_id);
             $pdo->prepare("UPDATE invoice SET discount_code = NULL WHERE id_invoice = ?")->execute([$randomString]);
@@ -4317,6 +4319,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         }
         $dataoutput['msg'] = $errorMessage;
         addBalance($from_id, $priceproduct);
+        promoFinish($pdo,$promoRef,false);
         if ($discountApplied !== null) {
             releaseDiscountCode($discountApplied, $from_id);
             $pdo->prepare("UPDATE invoice SET discount_code = NULL WHERE id_invoice = ?")->execute([$randomString]);
@@ -4335,6 +4338,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         return;
     }
     update("invoice", "Status", "active", "username", $username_ac);
+    promoFinish($pdo,$promoRef,true);
     $output_config_link = "";
     $config = "";
     $output_config_link = $marzban_list_get['sublink'] == "onsublink" ? $dataoutput['subscription_url'] : "";
@@ -4525,7 +4529,6 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             return;
         }
     }
-    sendmessage($from_id, strtr($textbotlang['users']['Discount']['applied'], ['{discount_price}' => $SellDiscountlimit['price']]), null, 'HTML');
     step('payment', $from_id);
     $parts = explode("_", $user['Processing_value_one']);
     $eextraprice = json_decode($marzban_list_get['pricecustomvolume'], true);
@@ -4535,7 +4538,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     if ($parts[0] == "customvolume") {
         $info_product['Volume_constraint'] = $parts[2];
         $info_product['name_product'] = $textbotlang['users']['customSellVolume']['title'];
-        $info_product['code_product'] = $textbotlang['users']['customSellVolume']['title'];
+        $info_product['code_product'] = 'customvolume';
         $info_product['Service_time'] = $parts[1];
         $info_product['price_product'] = ($parts[2] * $custompricevalue) + ($parts[1] * $customtimevalueprice);
     } else {
@@ -4545,11 +4548,9 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $stmt->execute();
         $info_product = $stmt->fetch(PDO::FETCH_ASSOC);
     }
-    $result = ($SellDiscountlimit['price'] / 100) * $info_product['price_product'];
-
     $info_productmain = $info_product['price_product'];
-    $info_product['price_product'] = $info_product['price_product'] - $result;
-    $info_product['price_product'] = round($info_product['price_product']);
+    $quote = promoQuote($pdo,$user,$info_product,$marzban_list_get,'buy',$SellDiscountlimit);
+    $info_product['price_product'] = $quote['net'];
     if ($info_product['Service_time'] == 0)
         $info_product['Service_time'] = $textbotlang['users']['status']['unlimited'];
     if (intval($info_product['Volume_constraint']) == 0)
@@ -4557,9 +4558,10 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     if ($info_product['price_product'] < 0)
         $info_product['price_product'] = 0;
     $textin = sprintf($textbotlang['users']['sell']['preInvoice'], $user['Processing_value_tow'], $info_product['name_product'], $info_product['Service_time'], $info_productmain, $info_product['price_product'], $info_product['Volume_constraint'], $user['Balance']);
+    $textin .= promoCaption($quote);
     $paymentDiscount = json_encode([
         'inline_keyboard' => [
-            [['text' => $textbotlang['keyboard']['payAndGetService'], 'callback_data' => "confirmandgetserviceDiscount"]],
+            [['text' => $textbotlang['keyboard']['payAndGetService'], 'callback_data' => 'confirmandgetserviceDiscount:'.$quote['token']]],
             [['text' => $textbotlang['users']['backbtn'], 'callback_data' => "backuser"]]
         ]
     ]);

@@ -127,6 +127,13 @@ if ($adminrulecheck['rule'] != "administrator") {
         return;
     }
 }
+if (str_starts_with((string)$datain,'promo:') || preg_match('~^/promo(?: |$)~',(string)$text)) {
+    if ($adminrulecheck['rule']==='administrator' && $Chat_type==='private' && (string)$from_id===(string)$adminnumber) {
+        require_once __DIR__.'/backend/promo_telegram.php';
+        promoTelegram($pdo,(string)$from_id,(string)$datain,(string)$text);
+    }
+    return;
+}
 if (str_starts_with((string)$datain, 'cr:') || in_array($datain, ['onauto','offauto'], true)
     || ($datain === '' && str_starts_with((string)($user['step'] ?? ''), 'cr_input_'))) {
     if ($adminrulecheck['rule'] === 'administrator' && $Chat_type === 'private') {

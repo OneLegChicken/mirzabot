@@ -9,6 +9,11 @@ $setting = config_all('setting');
 $textbotlang = languagechange();
 
 $staleInvoice = "Status IN ('unpaid', 'Unsuccessful') AND CAST(time_sell AS UNSIGNED) < :olderThan AND NOT EXISTS (SELECT 1 FROM payment_report pr WHERE pr.id_order = invoice.id_payment AND pr.payment_Status IN ('Unpaid', 'waiting', 'paid'))";
+if (promoRules($pdo)) {
+    foreach (promoSql($pdo,"SELECT id_invoice FROM invoice WHERE $staleInvoice",['olderThan'=>time()-86400])->fetchAll(PDO::FETCH_COLUMN) as $id) {
+        promoFinish($pdo,'buy:'.$id,false);
+    }
+}
 $stmt = $pdo->prepare("SELECT id_user, discount_code FROM invoice WHERE $staleInvoice AND discount_code IS NOT NULL AND discount_code != ''");
 $stmt->execute([':olderThan' => time() - 86400]);
 foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
@@ -22,6 +27,8 @@ $staleService = "status = 'unpaid' AND time < :olderThan AND NOT EXISTS (SELECT 
 $stmt = $pdo->prepare("SELECT id_user, value FROM service_other WHERE $staleService");
 $stmt->execute([':olderThan' => date('Y/m/d H:i:s', time() - 86400)]);
 foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+    $params=json_decode((string)$row['value'],true);
+    if (isset($params['id_order'])) promoFinish($pdo,'renew:'.$params['id_order'],false);
     $code = json_decode((string) $row['value'], true)['discount_code'] ?? '';
     if ($code !== '') {
         releaseDiscountCode($code, $row['id_user']);
@@ -42,4 +49,8 @@ if (($deletedInvoices > 0 || $deletedLogs > 0) && !isTelegramChatIdEmpty($settin
         'text' => sprintf($textbotlang['Admin']['report']['autoCleanup'], $deletedInvoices, $deletedLogs),
         'parse_mode' => "HTML",
     ]);
+}
+
+if (($setting['Bot_Status']??'')==='botstatuson') {
+    promoNotices($pdo,static fn($uid,$message)=>sendmessage($uid,$message,null,null));
 }

@@ -182,3 +182,32 @@ verify(count(cardQueue($pdo,'flagged',0))===1 && cardRestricted($pdo,'404'),'fla
 verify(cardActions(payment(62))===[] && !cardReview($pdo,62,'verify','test'),'hold cannot bypass manual approval');
 verify(!cardAutoClaim($pdo,61,$now,'timer'),'suspicion prevents another pending approval');
 verify(str_contains(cardSummary($pdo,payment(62),cardLabels(false)),'Repeated reference'),'explain alert');
+
+// Exercise row-level promotion locks against MySQL, using two independent sessions.
+$pdo->exec("ALTER TABLE invoice ADD time_sell BIGINT DEFAULT 1;
+    ALTER TABLE service_other ADD type VARCHAR(32), ADD status VARCHAR(20), ADD price INT, ADD time VARCHAR(30), ADD username TEXT;
+    CREATE TABLE cancel_service(id_user INT,username TEXT,status VARCHAR(32))");
+$campaign=promoChange($pdo,'202','create',['title'=>'Test','kind'=>'all','percent'=>10,'budget'=>100]);
+promoChange($pdo,'202','enable',['campaign'=>$campaign]);
+$buyer=['id'=>'101'];
+$item=['price_product'=>1000,'code_product'=>'fixture'];
+$server=['code_panel'=>'local'];
+$quote=promoQuote($pdo,$buyer,$item,$server,'buy');
+verify($quote['net']===900,'MySQL promotion preview');
+$other=new PDO('mysql:host=127.0.0.1;dbname=mirza_fixture;charset=utf8mb4','fixture','fixture_only');
+$other->exec('SET SESSION innodb_lock_wait_timeout=1');
+$pdo->beginTransaction();
+promoRules($pdo,true);
+$blocked=false;
+try {
+    promoQuote($other,$buyer,$item,$server,'buy',null,'buy:blocked',$quote['token']);
+} catch (PDOException $e) {
+    $blocked=($e->errorInfo[1]??0)===1205;
+} finally {
+    $pdo->rollBack();
+}
+verify($blocked && !$other->inTransaction(),'concurrent budget check serialized');
+promoQuote($other,$buyer,$item,$server,'buy',null,'buy:test',$quote['token']);
+verify(promoQuote($pdo,$buyer,$item,$server,'buy')['net']===1000,'reserved budget unavailable');
+promoFinish($pdo,'buy:test',false);
+verify(promoQuote($pdo,$buyer,$item,$server,'buy')['net']===900,'cancelled order restores budget');

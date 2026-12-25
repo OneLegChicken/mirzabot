@@ -639,6 +639,7 @@ function discountCodesMenu()
     global $pdo, $textbotlang;
     $discountCodes = $pdo->query("SELECT codeDiscount, price FROM discountsell")->fetchAll(PDO::FETCH_ASSOC);
     $rows = [[['text' => $textbotlang['keyboard']['createDiscountCode'], 'callback_data' => "discountcode_create"]]];
+    $rows[] = [['text'=>'🎁 کمپین‌ها / Promotions','callback_data'=>'promo:list:0']];
     foreach ($discountCodes as $discountCode) {
         $rows[] = [
             ['text' => "❌", 'callback_data' => "discountcode_delete_{$discountCode['codeDiscount']}"],

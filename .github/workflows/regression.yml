@@ -35,4 +35,5 @@ jobs:
       - run: php .github/tests/backend.php
         env:
           CHECK_RECEIPT_OCR: ${{ matrix.php == '8.3' && '1' || '0' }}
+      - run: php .github/tests/promotions.php
       - run: php .github/tests/regression.php

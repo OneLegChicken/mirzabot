@@ -5,7 +5,7 @@ require_auth('self');
 require __DIR__ . '/inc/security_actions.php';
 
 $tab = $_GET['tab'] ?? 'appearance';
-if (in_array($tab, ['permissions', 'audit', 'system', 'receipts', 'backups'], true)) panelRequire('owner');
+if (in_array($tab, ['permissions', 'audit', 'system', 'receipts', 'promotions', 'backups'], true)) panelRequire('owner');
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'permissions') {
     panelSavePermissions();
 }
@@ -33,6 +33,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
     $state = in_array($_POST['state'] ?? '', ['pending','verified','fraud'],true) ? $_POST['state'] : 'pending';
     header('Location: settings.php?tab=receipts&state=' . $state);
     exit;
+}
+if ($_SERVER['REQUEST_METHOD']==='POST' && in_array($_POST['action']??'', ['promotion','promo_preview'],true)) {
+    panelRequire('owner');
+    csrf_check_post();
+    $tab='promotions';
+    if ($_POST['action']==='promo_preview') {
+        try {
+            $previewResult=promoResult(promoPreview($pdo,$_POST));
+        } catch (Throwable $e) {
+            $previewResult='کاربر، محصول، سرور یا زمان نامعتبر است / Check customer, product, panel and time';
+        }
+    } else {
+        $admin=db_fetch($pdo,'SELECT password FROM admin WHERE id_admin=?',[$owner]);
+        try {
+            if (!is_string($_POST['current_password']??null) || !check_login_rate($_SERVER['REMOTE_ADDR']??'0.0.0.0')
+                || !password_verify($_POST['current_password'],$admin['password']) || !panelVerify($pdo,$factor,panelCode(),false)) {
+                throw new RuntimeException('credentials');
+            }
+            promoChange($pdo,(string)$owner,$_POST['op']??'',$_POST);
+            flash('success','ذخیره شد / Saved');
+        } catch (Throwable $e) {
+            panelAudit('promotion.change','denied');
+            flash('error','اطلاعات یا تأیید هویت نامعتبر / Check fields and credentials');
+        }
+        header('Location: settings.php?tab=promotions');
+        exit;
+    }
 }
 $backupLabels = $textbotlang['panel']['backupSettings'];
 
@@ -105,6 +132,7 @@ $tabs = [
 
 ];
 if (panelOwner()) {
+    $tabs['promotions'] = ['icon'=>'settings','label'=>$panelLang==='fa'?'کمپین‌ها و وفاداری':'Promotions'];
     $tabs['receipts'] = ['icon' => 'settings', 'label' => $panelLang === 'fa' ? 'بررسی رسیدها' : 'Receipt review'];
     $tabs['permissions'] = ['icon' => 'users', 'label' => $accessText['permissions']];
     $tabs['audit'] = ['icon' => 'dashboard', 'label' => $accessText['audit']];
@@ -292,6 +320,7 @@ include __DIR__ . '/inc/layout_head.php';
         </div>
     </div>
 
+<?php elseif ($tab === 'promotions'): require __DIR__.'/inc/promotions.php'; ?>
 <?php elseif ($tab === 'receipts'):
     require __DIR__ . '/inc/card_view.php';
     ?>

@@ -196,6 +196,10 @@ function preparePaymentDelivery(PDO $pdo, int $paymentId, array $texts): ?array
         $beforeCredit = cardCreditSnapshot($pdo, $payment);
         if ($insufficient) {
             addBalance($buyer['id'], $paidAmount);
+            if (in_array($link['type'],['buy','extend_user'],true)) {
+                $ref=$link['type']==='buy' ? 'buy:'.$link['invoice']['id_invoice'] : 'renew:'.($link['params']['id_order']??'');
+                promoFinish($pdo,$ref,false);
+            }
             $discount = $link['change'] === null ? ($link['invoice']['discount_code'] ?? null) : ($link['params']['discount_code'] ?? null);
             if ($discount !== null && $discount !== '') {
                 releaseDiscountCode($discount, $buyer['id']);
@@ -314,6 +318,10 @@ function settlePaymentDelivery(PDO $pdo, array $payment, string $outcome, $panel
                         ->execute([$link['invoice']['id_invoice']]);
                 }
             }
+        }
+        if (in_array($outcome,['fulfilled','wallet_refunded'],true) && in_array($link['type']??'',['buy','extend_user'],true)) {
+            $ref = $link['type']==='buy' ? 'buy:'.$link['invoice']['id_invoice'] : 'renew:'.($link['params']['id_order']??'');
+            promoFinish($pdo,$ref,$outcome==='fulfilled');
         }
         if ($outcome === 'queued') {
             $pdo->prepare('UPDATE payment_report SET delivery_wallet_delta = NULL WHERE id = ?')->execute([$current['id']]);
