@@ -25,6 +25,7 @@ $fields=[
 <div class="card"><div class="card-body" style="display:grid;gap:18px">
 <h2 class="card-title"><?= $t('کمپین‌ها و وفاداری','Campaigns & loyalty') ?></h2>
 <p><?= $t('فقط بیشترین تخفیف معتبر اعمال می‌شود. مبالغ به تومان و زمان به وقت تهران است. کمپین جدید متوقف است.','The best eligible discount wins. Amounts in toman, Tehran time. New campaigns start paused.') ?></p>
+<?php require __DIR__.'/loyalty.php' ?>
 <details><summary><?= $t('ساخت کمپین','Create campaign') ?></summary>
 <p><?= $t('شنبه 6، یکشنبه 0 تا جمعه 5. خالی یعنی همه. سقف صفر یعنی بدون محدودیت. زمان پایان شامل کمپین نیست.','Sunday 0 through Saturday 6. Leave targets or dates blank for unrestricted access. Zero caps mean unlimited. End is exclusive.') ?></p>
 <p><?= $t('نمونه سطوح وفاداری · برنز ۳ خرید ۳٪، نقره ۵ خرید ۵٪، طلا ۱۰ خرید ۸٪، الماس ۲۰ خرید ۱۲٪','Suggested tiers · Bronze 3/3%, Silver 5/5%, Gold 10/8%, Diamond 20/12%') ?></p>
@@ -32,7 +33,9 @@ $fields=[
 <label><?= $t('نوع','Type') ?><select class="input" name="kind">
 <?php foreach (['all'=>'همه','buy'=>'خرید','renew'=>'تمدید','first'=>'خرید اول','loyal'=>'وفاداری','inactive'=>'غیرفعال'] as $key=>$label): ?>
 <option value="<?= $key ?>"><?= $t($label,$key) ?></option><?php endforeach ?></select></label>
+<?php foreach (['customer'=>'user','panel'=>'server','product'=>'product'] as $name=>$kind) $picker($name,$kind,false); ?>
 <?php foreach ($fields as $key=>$labels):
+if (in_array($key,['customer','panel','product'],true)) continue;
 $num=in_array($key,['percent','minimum','priority','days','floor','cap','daily','budget','uses'],true); ?>
 <label><?= $t(...$labels) ?><input class="input" name="<?= $key ?>"
     <?= $num?'type="number" min="0" required value="'.($key==='percent'?'':0).'"':'' ?>
@@ -47,16 +50,15 @@ $num=in_array($key,['percent','minimum','priority','days','floor','cap','daily',
 <form method="post" style="<?= $grid ?>">
 <input type="hidden" name="_csrf" value="<?= $h(csrf_token()) ?>">
 <input type="hidden" name="action" value="promo_preview">
-<?php foreach (['uid'=>'customer','sku'=>'product','server'=>'panel','at'=>'start'] as $key=>$field): ?>
-<label><?= $key==='at'?$t('زمان اختیاری شمسی','Optional Jalali time'):$t(...$fields[$field]) ?>
-<input class="input" name="<?= $key ?>" <?= $key==='at'?'placeholder="1405/10/01 15:00"':'required' ?>></label>
-<?php endforeach ?>
+<?php foreach (['uid'=>'user','server'=>'server','sku'=>'product'] as $name=>$kind) $picker($name,$kind,true); ?>
+<label><?= $t('زمان اختیاری شمسی','Optional Jalali time') ?>
+<input class="input" name="at" placeholder="1405/10/01 15:00"></label>
 <label><?= $t('عملیات','Order') ?><select class="input" name="operation"><option value="buy"><?= $t('خرید','Purchase') ?></option><option value="renew"><?= $t('تمدید','Renew') ?></option></select></label>
 <label><?= $t('افزودن پیش‌نویس','Include draft') ?><select class="input" name="campaign"><option value="">—</option>
 <?php foreach ($rules as $id=>$r): if (!$r['enabled']): ?><option value="<?= $h($id) ?>"><?= $h($r['title']) ?></option><?php endif; endforeach ?>
 </select></label><button class="btn btn-primary"><?= $t('محاسبه','Preview') ?></button>
 </form>
-<?php if (isset($previewResult)): ?><p role="status"><?= $h($previewResult) ?></p><?php endif ?>
+<p role="status" data-price><?= $h($previewResult??'') ?></p>
 </details>
 <?php foreach (array_reverse($rules,true) as $id=>$r): ?>
 <details>
@@ -64,6 +66,15 @@ $num=in_array($key,['percent','minimum','priority','days','floor','cap','daily',
 <div style="<?= $grid ?>"><?php foreach ($fields as $key=>$labels): ?>
 <span><?= $t(...$labels) ?> · <b><?= $h($r[$key]===''?'—':$r[$key]) ?></b></span>
 <?php endforeach ?></div>
+<details><summary><?= $t('مدیریت بودجه','Manage budget') ?></summary>
+<form method="post" style="<?= $grid ?>">
+<input type="hidden" name="campaign" value="<?= $h($id) ?>">
+<?php foreach (['daily','budget'] as $key): ?>
+<label><?= $t(...$fields[$key]) ?><input class="input" type="number" name="<?= $key ?>" required min="0" value="<?= $r[$key] ?>"></label>
+<?php endforeach ?>
+<?php $auth() ?>
+<button class="btn btn-primary" name="op" value="budget"><?= $t('ثبت بودجه','Save budget') ?></button>
+</form></details>
 <?php if ($r['notify']): ?><p>🔔 <?= $t('ارسال پیام فعال است','Telegram outreach enabled') ?></p><?php endif ?>
 <form method="post" style="<?= $grid ?>">
 <input type="hidden" name="campaign" value="<?= $h($id) ?>">

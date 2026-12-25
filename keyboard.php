@@ -120,7 +120,8 @@ if ($setting['inlinebtnmain'] == "oninline" && !empty($keyboardRows)) {
     $keyboard = ['inline_keyboard' => []];
     $keyboardcustom = $trace_keyboard;
     $keyboardcustom = applyKeyboardLabels($keyboardcustom, $replacements);
-    $keyboardcustom[] = $temp_addtional_key;
+    if ($temp_addtional_key) $keyboardcustom[] = $temp_addtional_key;
+    $keyboardcustom[]=[['text'=>'🏆 باشگاه مشتریان','callback_data'=>'club_status']];
     $keyboard['inline_keyboard'] = $keyboardcustom;
     $keyboard = json_encode($keyboard);
 } else {
@@ -130,7 +131,8 @@ if ($setting['inlinebtnmain'] == "oninline" && !empty($keyboardRows)) {
     $keyboard = ['keyboard' => [], 'resize_keyboard' => true];
     $keyboardcustom = $keyboardRows;
     $keyboardcustom = applyKeyboardLabels($keyboardcustom, $replacements);
-    $keyboardcustom[] = $temp_addtional_key;
+    if ($temp_addtional_key) $keyboardcustom[] = $temp_addtional_key;
+    $keyboardcustom[]=[['text'=>'🏆 باشگاه مشتریان']];
     $keyboard['keyboard'] = $keyboardcustom;
     $keyboard = json_encode($keyboard);
 }
@@ -154,6 +156,7 @@ $keyboardPanel = json_encode([
 if ($adminrulecheck['rule'] == "administrator") {
     $keyboardadmin = json_encode([
         'keyboard' => [
+            ...((string)$from_id===(string)$adminnumber ? [[['text'=>'🎁 کمپین‌ها و وفاداری']]] : []),
             [['text' => $textbotlang['Admin']['Status']['btn']]],
             [['text' => $textbotlang['Admin']['btnKeyboard']['managementPanel']], ['text' => $textbotlang['Admin']['btnKeyboard']['addPanel']]],
             [['text' => $textbotlang['keyboard']['quickSetTimePrice']], ['text' => $textbotlang['keyboard']['quickSetVolumePrice']]],

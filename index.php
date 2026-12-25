@@ -541,6 +541,25 @@ if (preg_match('/\A(trackorders|trackpay|trackresume):([1-9][0-9]{0,9})\z/', $da
     showCustomerOrders($pdo, (string) $from_id, (int) $message_id, $textbotlang, $page, $paymentId, $supportEnabled);
     return;
 }
+if ($Chat_type==='private' && ($datain==='club_status' || in_array($text,['/loyalty','🏆 باشگاه مشتریان'],true))) {
+    sendmessage($from_id,htmlspecialchars(clubCard($pdo,(string)$from_id),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'),null,'HTML');
+    return;
+}
+$promoInput=($user['step']??'')==='promo_input' && !$datain && $text!=='' && !str_starts_with((string)$text,'/');
+$promoMenu=$text==='🎁 کمپین‌ها و وفاداری';
+if ($Chat_type==='private' && (string)$from_id===(string)$adminnumber && in_array($from_id,$admin_ids)
+    && $adminrulecheck['rule']==='administrator'
+    && ($promoMenu || $promoInput || str_starts_with((string)$datain,'promo:') || preg_match('~^/promo(?: |$)~',(string)$text))) {
+    require_once __DIR__.'/backend/promo_telegram.php';
+    if ($promoMenu) $datain='promo:list:0';
+    elseif ($promoInput) $datain='promo:input';
+    if ($datain!=='promo:input' && !str_starts_with((string)$datain,'promo:pick:') && ($user['step']??'')==='promo_input') {
+        step('home',$from_id);
+        promoSql($pdo,"DELETE FROM config WHERE scope='promo_flow' AND name=?",[$from_id]);
+    }
+    promoTelegram($pdo,(string)$from_id,(string)$datain,(string)$text);
+    return;
+}
 if ($text == "/start" || $datain == "start" || $text == "start") {
     sendmessage($from_id, $textbotlang['users']['text_start'], $keyboard, "html");
     $accountSummary = buildAccountSummary($from_id);

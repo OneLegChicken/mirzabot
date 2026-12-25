@@ -106,6 +106,11 @@ include __DIR__ . '/inc/layout_head.php';
     <?php endif; ?>
 </div>
 
+<?php if ($levels=clubLevels(promoRules($pdo))):
+    $badge=clubPosition($levels,promoHistory($pdo,(string)$id)[0]); ?>
+<p>🏆 <?= htmlspecialchars($badge['tier']['title']) ?> · <?= $badge['tier']['percent'] ?>%
+<?php if ($badge['next']): ?> · <?= $badge['left'] ?> → <?= htmlspecialchars($badge['next']['title']) ?><?php endif ?></p>
+<?php endif ?>
 <div class="profile-heading">
   <span class="monogram"><?= htmlspecialchars($customerInitials) ?></span>
   <div><h2><?= htmlspecialchars($pageTitle) ?></h2><small dir="ltr">#<?= $id ?> <?= $username ? ' · @'.htmlspecialchars($username) : '' ?></small></div>

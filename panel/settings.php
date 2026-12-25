@@ -4,6 +4,22 @@ require_once __DIR__ . '/inc/icons.php';
 require_auth('self');
 require __DIR__ . '/inc/security_actions.php';
 
+if ($_SERVER['REQUEST_METHOD']==='POST' && in_array($_POST['action']??'', ['promo_options','promo_quote'],true)) {
+    panelRequire('owner');
+    csrf_check_post();
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    try {
+        $data=$_POST['action']==='promo_options'
+            ? promoOptions($pdo,$_POST['kind']??'',$_POST['q']??'',$_POST['uid']??'',$_POST['server']??'')
+            : ['price'=>promoResult(promoPreview($pdo,$_POST))];
+        echo json_encode($data,JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
+    } catch (Throwable $e) {
+        http_response_code(422);
+        echo '{"error":true}';
+    }
+    exit;
+}
 $tab = $_GET['tab'] ?? 'appearance';
 if (in_array($tab, ['permissions', 'audit', 'system', 'receipts', 'promotions', 'backups'], true)) panelRequire('owner');
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'permissions') {
@@ -51,7 +67,8 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && in_array($_POST['action']??'', ['prom
                 || !password_verify($_POST['current_password'],$admin['password']) || !panelVerify($pdo,$factor,panelCode(),false)) {
                 throw new RuntimeException('credentials');
             }
-            promoChange($pdo,(string)$owner,$_POST['op']??'',$_POST);
+            if (($_POST['op']??'')==='alerts') clubSetAlerts($pdo,(string)$owner,$_POST['alerts']??'');
+            else promoChange($pdo,(string)$owner,$_POST['op']??'',$_POST);
             flash('success','ذخیره شد / Saved');
         } catch (Throwable $e) {
             panelAudit('promotion.change','denied');

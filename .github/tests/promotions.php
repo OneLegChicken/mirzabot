@@ -89,3 +89,79 @@ promoNotices($pdo,$send,$now);
 promoNotices($pdo,$send,$now);
 checkPromo($notified===['7'],'once per inactive customer');
 echo "Notice checks passed\n";
+
+function step($step,$id) { global $lastStep; $lastStep=$step; }
+function panelRequire($role) { checkPromo($role==='owner','owner-only view'); }
+function csrf_token() { return 'fixture'; }
+$pdo->exec("ALTER TABLE product ADD name_product TEXT DEFAULT 'Plan';
+    ALTER TABLE product ADD status_product TEXT DEFAULT 'active';
+    ALTER TABLE user ADD username TEXT DEFAULT 'none';
+    ALTER TABLE user ADD namecustom TEXT DEFAULT 'none';
+    UPDATE user SET username='alex', namecustom='Ali' WHERE id='7';
+    INSERT INTO user(id,username,agent) VALUES('99','owner','f'),('13','blocked','f');
+    UPDATE user SET User_Status='block' WHERE id='13';
+    INSERT INTO marzban_panel VALUES ('W','West');
+    INSERT INTO product VALUES ('only',50000,'f','North','North plan','active'),
+        ('other',60000,'n','North','Dealer','active'),('off',0,'f','North','Hidden','disable')");
+checkPromo(promoOptions($pdo,'user','@alex','','')[0]['id']==='7','username search');
+checkPromo(promoOptions($pdo,'user','Ali','','')[0]['id']==='7','customer name');
+checkPromo(promoOptions($pdo,'server','Nort','','')[0]['id']==='S','server name');
+checkPromo(array_column(promoOptions($pdo,'product','','7','S'),'id')===['only','P'],'agent, global and enabled products');
+checkPromo(array_column(promoOptions($pdo,'product','','7','W'),'id')===['P'],'server switch');
+checkPromo(clubHistoryBatch($pdo,['7','8'],0)[7]['count']===promoHistory($pdo,'7')[0],'history parity');
+$levels=clubLevels(promoRules($pdo));
+$loyal=$levels[0]['id'];
+checkPromo(clubPosition($levels,1)['left']===1,'distance');
+checkPromo(clubPosition($levels,2)['progress']===100,'highest tier');
+checkPromo(str_contains(clubCard($pdo,'7'),'30,000'),'paid savings');
+checkPromo(count(clubReport($pdo,'99')['groups'][$loyal]['members'])===1,'tier members');
+checkPromo(count(clubReport($pdo,'99')['groups']['base']['members'])===1,'exclude owner and blocked');
+$alerts=[];
+$collect=static function($uid,$message) use (&$alerts) { $alerts[]=(string)$uid; };
+clubNotify($pdo,'99',$collect);
+checkPromo(!$alerts && !clubAlerts($pdo),'off by default');
+clubSetAlerts($pdo,'99','1');
+clubNotify($pdo,'99',$collect);
+checkPromo(!$alerts,'silent baseline');
+promoSql($pdo,"INSERT INTO invoice VALUES ('8','active',10000,?,NULL,'new')",[time()]);
+checkPromo(count(clubReport($pdo,'99')['near'])===1,'approaching next level');
+promoSql($pdo,"INSERT INTO invoice VALUES ('8','active',10000,?,NULL,'new2')",[time()]);
+clubNotify($pdo,'99',$collect);
+clubNotify($pdo,'99',$collect);
+checkPromo($alerts===['8'],'single tier alert');
+checkPromo(clubReport($pdo,'99')['groups'][$loyal]['estimate']===6000,'30 day estimate');
+promoChange($pdo,'99','budget',['campaign'=>$loyal,'daily'=>'8000','budget'=>'50000']);
+checkPromo(promoRules($pdo)[$loyal]['daily']===8000,'budget edit');
+promoTelegram($pdo,'99','promo:club','');
+checkPromo(str_contains($sent[0],'loyal'),'Telegram report');
+function pressPromo($index=0) {
+    global $pdo,$sent;
+    $callback=$sent[1]['inline_keyboard'][$index][0]['callback_data'];
+    checkPromo(strlen($callback)<=64,'callback length');
+    promoTelegram($pdo,'99',$callback,'');
+}
+promoTelegram($pdo,'99','promo:new:loyal','');
+foreach (['Test tier','40','6'] as $value) promoTelegram($pdo,'99','promo:input',$value);
+for ($i=0;$i<6;$i++) pressPromo(count($sent[1]['inline_keyboard'])-2);
+foreach (['0','0'] as $value) promoTelegram($pdo,'99','promo:input',$value);
+pressPromo();
+$draft=array_values(array_filter(promoRules($pdo),fn($r)=>$r['title']==='Test tier'));
+checkPromo(count($draft)===1 && !$draft[0]['enabled'] && $draft[0]['minimum']===6,'paused wizard draft');
+promoTelegram($pdo,'99','promo:preview','');
+foreach (['alex','North','only'] as $query) {
+    promoTelegram($pdo,'99','promo:input',$query);
+    pressPromo();
+}
+pressPromo();
+pressPromo();
+checkPromo(str_contains($sent[0],'50,000') && $lastStep==='home','Telegram simulator');
+$owner='99';
+$factor=true;
+foreach (['fa','en'] as $panelLang) {
+    ob_start();
+    require __DIR__.'/../../panel/inc/promotions.php';
+    $html=ob_get_clean();
+    checkPromo(substr_count($html,'data-picker=')===6 && str_contains($html,'data-price')
+        && str_contains($html,'user.php?id=7') && str_contains($html,'name="code"'),'owner view');
+}
+echo "Customer club and promotion menu checks passed\n";

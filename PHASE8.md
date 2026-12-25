@@ -33,3 +33,15 @@ Open the help button for the positional field order. Inactive means days since t
 Standard Telegram purchases and renewals use the largest available saving across coupons, personal percentages, renewal incentives and campaigns. Higher priority breaks ties between campaigns. Payment-method cashback is separate. Bulk sales, the mini app, administrative orders and add-ons retain their existing pricing. Customers with older confirmation buttons must request a new invoice.
 
 Tables are initialized by the first campaign change. Use transactional InnoDB tables and include promotion_orders, promotion_notices and config in backups. Run `php .github/tests/promotions.php` for the isolated tests. The integration workflow checks concurrent MySQL sessions.
+
+## Phase 8.1 customer club
+
+- Customers can use **🏆 باشگاه مشتریان** or `/loyalty` in private chat to see their successful purchases and renewals, highest standing tier, distance to the next tier and cumulative savings on paid campaign orders.
+- The owner's private Telegram keyboard includes **🎁 کمپین‌ها و وفاداری**. Use `/promo` to refresh the campaign menu. The creation wizard saves a paused draft after confirmation. During simulation, send a name or code to narrow the choices. Wizard steps expire after 15 minutes. The positional commands still work for advanced options.
+- In Settings → Promotions, search by user name, handle or ID and select a server by name. The product selector includes eligible global products and products for that server and customer group. Changing either selection clears the product and price. The simulator refreshes the price automatically. Campaign creation also allows unrestricted filters.
+- Open a tier to see member profiles. The report counts active accounts excluding the owner. Membership uses the highest percentage available at the current count among enabled, permanent, store-wide loyalty rules. A limited promotion can affect checkout without changing the membership badge. Eligible accounts one order from advancement are listed separately.
+- Cost estimates apply current tier percentages to qualifying recorded prices in the previous 30 days. They are illustrative and exclude competing offers and budget limits. Actual paid savings and reservations remain in campaign statistics.
+- Owners can adjust campaign budgets in either admin interface. A nonzero budget cannot fall below reserved and paid discounts. Zero removes a limit. Changes are audited.
+- Tier-up alerts default to off. Enable in the club report. The half-hour cleanup job silently records existing progress on its first pass, then claims each new milestone before sending, up to 20 recipients per run. Failed Telegram sends are not retried automatically. Re-enabling starts a fresh baseline.
+
+Deploy the backend, Telegram handlers, cron worker, panel templates and JavaScript together. No new database columns are required. Existing loyalty campaigns carry over. Test the dropdown logic with `node .github/tests/pickers.js`.

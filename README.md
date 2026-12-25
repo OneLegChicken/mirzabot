@@ -43,6 +43,10 @@ Before upgrading, back up the database, pause payment processing and run the exi
 - Timed approval releases the order or wallet credit **before bank reconciliation**. Telegram file identifiers catch reused photos but cannot detect edited images. Compare the receipt to the bank statement, then verify or mark fraud. The owner receives a Telegram notification and can also use the pending queue.
 - Fraud stops future auto-approval. Blocking the user, suspending the linked service and reversing recorded wallet credit are separate confirmed actions. Reversal requires sufficient funds. If provider confirmation fails, check service status before retrying. Actions are logged in the panel audit history.
 
+### Phase 8.1 customer club
+
+Customers can check progress with `/loyalty`. The owner can open `/promo` for guided campaign creation, previews, membership reports, budgets and optional tier alerts. The web panel includes searchable customer, server and product selectors. [Customer club guide](PHASE8.md#phase-81-customer-club)
+
 ### Phase 8 promotions and loyalty
 
 Open Settings > Promotions or send `/promo` in a private owner chat. Campaigns start paused. Preview prices before enabling offers. Standard Telegram purchases and renewals use one winning discount. [Campaign guide](PHASE8.md)

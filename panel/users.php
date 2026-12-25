@@ -119,7 +119,10 @@ include __DIR__ . '/inc/layout_head.php';
         <th scope="col"><?= $ui['usersViewBtn'] ?></th>
       </tr></thead>
       <tbody>
-      <?php foreach ($users as $u):
+      <?php
+      $levels=clubLevels(promoRules($pdo));
+      $history=$levels ? clubHistoryBatch($pdo,array_column($users,'id'),PHP_INT_MAX) : [];
+      foreach ($users as $u):
           $id = (int) $u['id'];
           $url = htmlspecialchars(directoryUrl($state, $id));
           $agent = $u['agent'] ?? 'f';
@@ -133,6 +136,9 @@ include __DIR__ . '/inc/layout_head.php';
             <a href="<?= $url ?>">
               <span class="monogram"><?= htmlspecialchars(mb_strtoupper(mb_substr($name ?: $handle ?: '#',0,1))) ?></span>
               <span><bdi><?= htmlspecialchars($name ?: ($handle ? '@'.$handle : '#'.$id)) ?></bdi>
+                <?php if ($levels): $badge=clubPosition($levels,$history[$id]['count']??0)['tier']; ?>
+                <small>🏆 <?= htmlspecialchars($badge['title']) ?> · <?= $badge['percent'] ?>%</small>
+                <?php endif ?>
                 <small dir="ltr"><?= $id ?> <?= $name && $handle ? ' · @'.htmlspecialchars($handle) : '' ?></small>
               </span>
             </a>

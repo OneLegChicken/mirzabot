@@ -52,5 +52,6 @@ if (($deletedInvoices > 0 || $deletedLogs > 0) && !isTelegramChatIdEmpty($settin
 }
 
 if (($setting['Bot_Status']??'')==='botstatuson') {
+    clubNotify($pdo,(string)$adminnumber,static fn($uid,$message)=>sendmessage($uid,$message,null,null));
     promoNotices($pdo,static fn($uid,$message)=>sendmessage($uid,$message,null,null));
 }

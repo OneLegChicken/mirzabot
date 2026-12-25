@@ -1,5 +1,6 @@
 <?php
-// All prices are integer toman. Rules are immutable except for their enabled flag.
+require_once __DIR__.'/loyalty.php';
+// All prices are integer toman. Only budgets and activation can change after creation.
 function promoSql(PDO $db, string $sql, array $args=[]): PDOStatement
 {
     $s=$db->prepare($sql);
@@ -91,12 +92,22 @@ function promoChange(PDO $db,string $actor,string $action,array $input): string
         if ($action==='create') {
             $id=bin2hex(random_bytes(6));
             $rules[$id]=promoRule($input);
+        } elseif ($action==='budget' && isset($rules[$id])) {
+            $stats=promoStats($db,$id,'',promoDay(time())->format('Y-m-d'));
+            $before=$rules[$id];
+            foreach (['daily'=>'today','budget'=>'spent'] as $field=>$used) {
+                $amount=$input[$field]??null;
+                if (!is_string($amount) || !ctype_digit($amount) || $amount>1000000000000
+                    || ((int)$amount && $amount<$stats[$used])) throw new InvalidArgumentException('budget');
+                $rules[$id][$field]=(int)$amount;
+            }
+            $detail=$before['daily'].'/'.$before['budget'].' -> '.$rules[$id]['daily'].'/'.$rules[$id]['budget'];
         } elseif (isset($rules[$id]) && in_array($action,['enable','pause'],true)) {
             $rules[$id]['enabled']=$action==='enable';
         } else throw new InvalidArgumentException('campaign');
         promoSql($db,"UPDATE config SET value=? WHERE scope='promotions' AND name='rules'",[json_encode($rules,JSON_THROW_ON_ERROR)]);
         promoSql($db,"INSERT INTO panel_audit(occurred,actor,event_name,outcome,subject,detail,address)
-            VALUES (?,?,?,'success',?,?,'')",[time(),$actor,'promotion.'.$action,$id,$rules[$id]['title']]);
+            VALUES (?,?,?,'success',?,?,'')",[time(),$actor,'promotion.'.$action,$id,$detail??$rules[$id]['title']]);
         $db->commit();
         return $id;
     } finally {
@@ -109,19 +120,25 @@ function promoDay(int $now): DateTimeImmutable
     return (new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Asia/Tehran'));
 }
 
-function promoHistory(PDO $db,string $uid): array
+// Checkout and loyalty reporting must agree on rejected and refunded orders.
+function promoHistoryFilter(bool $renewal): string
 {
-    $row=promoSql($db,"SELECT COUNT(*) AS purchases, MAX(CAST(i.time_sell AS SIGNED)) AS recent
-        FROM invoice i WHERE i.id_user=? AND i.price_product+0>0 AND LOWER(i.Status) IN ('active','end_of_time','end_of_volume','sendedwarn','send_on_hold','expired','archivedbyuser','disable','end')
-        AND NOT EXISTS (SELECT 1 FROM payment_report p WHERE p.id_order=i.id_payment
-            AND (p.receipt_review IN ('fraud','reversed','pending') OR p.payment_Status IN ('reject','refunded')))
-        AND NOT EXISTS (SELECT 1 FROM cancel_service c WHERE c.username=i.username AND c.id_user=i.id_user
-            AND LOWER(c.status) NOT IN ('reject','rejected'))",[$uid])->fetch(PDO::FETCH_ASSOC);
-    $renewals=promoSql($db,"SELECT s.time FROM service_other s WHERE s.id_user=? AND s.type='extend_user' AND s.status='paid'
+    return $renewal ? "s.type='extend_user' AND s.status='paid'
         AND s.price+0>0 AND NOT EXISTS (SELECT 1 FROM payment_report p WHERE p.id_order=s.id_payment
             AND (p.receipt_review IN ('fraud','reversed','pending') OR p.payment_Status IN ('reject','refunded')))
         AND NOT EXISTS (SELECT 1 FROM cancel_service c WHERE c.username=s.username AND c.id_user=s.id_user
-            AND LOWER(c.status) NOT IN ('reject','rejected'))",[$uid])->fetchAll(PDO::FETCH_COLUMN);
+            AND LOWER(c.status) NOT IN ('reject','rejected'))" : "i.price_product+0>0 AND LOWER(i.Status) IN ('active','end_of_time','end_of_volume','sendedwarn','send_on_hold','expired','archivedbyuser','disable','end')
+        AND NOT EXISTS (SELECT 1 FROM payment_report p WHERE p.id_order=i.id_payment
+            AND (p.receipt_review IN ('fraud','reversed','pending') OR p.payment_Status IN ('reject','refunded')))
+        AND NOT EXISTS (SELECT 1 FROM cancel_service c WHERE c.username=i.username AND c.id_user=i.id_user
+            AND LOWER(c.status) NOT IN ('reject','rejected'))";
+}
+
+function promoHistory(PDO $db,string $uid): array
+{
+    $row=promoSql($db,"SELECT COUNT(*) AS purchases, MAX(CAST(i.time_sell AS SIGNED)) AS recent
+        FROM invoice i WHERE i.id_user=? AND ".promoHistoryFilter(false),[$uid])->fetch(PDO::FETCH_ASSOC);
+    $renewals=promoSql($db,"SELECT s.time FROM service_other s WHERE s.id_user=? AND ".promoHistoryFilter(true),[$uid])->fetchAll(PDO::FETCH_COLUMN);
     $recent=(int)$row['recent'];
     foreach ($renewals as $time) $recent=max($recent,ctype_digit($time)?(int)$time:(int)strtotime($time));
     return [(int)$row['purchases']+count($renewals),$recent];
