@@ -526,6 +526,7 @@ if ($user['joinchannel'] != "active") {
 }
 if ($Chat_type!=='private' && (in_array($datain,['start','backuser','confirmchannel'],true)
     || in_array($text,['/start','start',$textbotlang['users']['backbtn']],true))) return;
+$modernView=false;
 if ($Chat_type==='private') {
     $dashboardAdminRequest=$text==='📱 نمای منوی مشتریان' || $text==='/dashboard' || str_starts_with($datain,'dashadmin:');
     if ($dashboardAdminRequest) {
@@ -543,7 +544,10 @@ if ($Chat_type==='private') {
     };
     [$viewMode,$canSwitch]=dashboardMode($pdo,(string)$from_id,$requestedView);
     $keyboard=dashboardClassicKeyboard($mainKeyboard,$canSwitch,$words[8]);
-    if ($viewMode==='modern') {
+    $modernView=$viewMode==='modern';
+    $editView=$callback_query_id ? (int)$message_id : 0;
+    if ($modernView) {
+        $viewLabels=customerViewLabels($user['lang']??'fa');
         // Other flows keep their own controls. Offer one route home in place of the old keyboard.
         $keyboard=json_encode(['inline_keyboard'=>[[['text'=>'🏠 '.$words[0],'callback_data'=>'start']]]]);
     }
@@ -552,13 +556,17 @@ if ($Chat_type==='private') {
     }
     if ($requestedView!=='' || $text==='/menu') {
         $datain='start';
-    } elseif (str_starts_with($datain,'dash:go:')) {
-        $action=substr($datain,8);
+    } elseif (str_starts_with($datain,'dash:go:') || in_array($datain,['dash:account','dash:wallet'],true)) {
+        $action=str_starts_with($datain,'dash:go:') ? substr($datain,8) : 'accountwallet';
         if ($viewMode!=='modern' || !isset($dashboardActions[$action]) || !in_array($user['step'],['home','none','',null],true)) {
             sendmessage($from_id,$textbotlang['users']['sessionExpired'],$keyboard,'html');
             return;
         }
-        $text=$dashboardActions[$action];
+        if ($action==='accountwallet') {
+            $text=$datain==='dash:account' ? '/account' : '/wallet';
+        } else {
+            $text=$dashboardActions[$action];
+        }
         $datain='';
     }
 } elseif (str_starts_with($datain,'dash:') || str_starts_with($datain,'dashadmin:')) {
@@ -587,6 +595,8 @@ if (preg_match('/\A(trackorders|trackpay|trackresume):([1-9][0-9]{0,9})\z/', $da
     return;
 }
 if ($Chat_type==='private' && ($datain==='club_status' || in_array($text,['/loyalty','🏆 باشگاه مشتریان'],true))) {
+    if ($modernView && customerView((string)$from_id,$editView,
+        fn()=>customerClubView($pdo,(string)$from_id,$words,$viewLabels))) return;
     sendmessage($from_id,htmlspecialchars(clubCard($pdo,(string)$from_id),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'),
         $viewMode==='modern'?$keyboard:null,'HTML');
     return;
@@ -718,6 +728,8 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     if ($user['step'] === 'getuseragnetservice') {
         step('home', $from_id);
     }
+    if ($modernView && customerView((string)$from_id,$editView,
+        fn()=>customerServiceListView($textbotlang,$rows,$filter,$total,$page,$lastPage))) return;
     if ($datain === '') {
         sendmessage($from_id, $listText, $markup, 'HTML');
     } else {
@@ -910,7 +922,12 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         }
         $keyboardlists['inline_keyboard'][] = $backuser;
         $keyboard_json = json_encode($keyboardlists);
-        sendmessage($from_id, strtr($textbotlang['users']['status']['servicesFound'], ['{countservice}' => $countservice]), $keyboard_json, 'html');
+        if (!$modernView || !customerView((string)$from_id,0,fn()=>[
+            viewHeading(strtr($textbotlang['users']['status']['servicesFound'],['{countservice}'=>$countservice])),
+            ...array_map('viewButtons',$keyboardlists['inline_keyboard']),
+        ])) {
+            sendmessage($from_id, strtr($textbotlang['users']['status']['servicesFound'], ['{countservice}' => $countservice]), $keyboard_json, 'html');
+        }
         step("home", $from_id);
         return;
     }
@@ -928,6 +945,11 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             [['text' => $labels['restore'], 'callback_data' => "restorearchive-$username$serviceView", 'style' => 'success']],
             [['text' => $textbotlang['users']['status']['backlist'], 'callback_data' => $returnToServices]],
         ]]);
+        if ($modernView && customerView((string)$from_id,$editView,fn()=>[
+            viewHeading($labels['archived']),
+            ['type'=>'paragraph','text'=>(string)$nameloc['username']],
+            ...array_map('viewButtons',json_decode($archiveKeyboard,true,512,JSON_THROW_ON_ERROR)['inline_keyboard']),
+        ])) return;
         Editmessagetext($from_id, $message_id, sprintf($labels['archivedService'], $name), $archiveKeyboard, 'HTML');
         return;
     }
@@ -1276,6 +1298,15 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             $daysRemaining = number_format($remainingBytes / ($usage7d / 7), 1) . ' ' . $textbotlang['Admin']['unit']['days'];
             $textinfo .= sprintf($textbotlang['users']['status']['nodeXEstimatedDays'], $daysRemaining);
         }
+    }
+    // Keep password-bearing and photo replies on their original delivery path.
+    if ($modernView && $datain!=='productcheckdata' && $userpassword===''
+        && (string)$nameloc['id_user']===(string)$from_id
+        && customerView((string)$from_id,$editView,fn()=>customerServiceView($viewLabels,
+            $DataUserOut['username'],$status_var,$nameloc['name_product'],$usedTrafficGb,$RemainingVolume,
+            $expirationDate,$textinfo,$keyboardsetting,$trafficRemaining['bytes']===null?null:$Percent))) {
+        step('home',$from_id);
+        return;
     }
     if ($searchByText) {
         sendmessage($from_id, $textinfo, $keyboardsetting, 'html');
@@ -3637,7 +3668,14 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     sendmessage($from_id, $textbotlang['users']['support']['sentForRequestReview'], null, 'HTML');
 } elseif ($datain == "fqQuestions") {
     sendmessage($from_id, $textbotlang['textbot']['faqDesc'], null, 'HTML');
-} elseif ($text == $textbotlang['textbot']['accountWallet'] || $datain == "account" || $text == "/wallet") {
+} elseif ($text == $textbotlang['textbot']['accountWallet'] || $datain == "account" || $text == "/wallet"
+    || ($modernView && $text==='/account' && isset($dashboardActions['accountwallet']))) {
+    $walletRequested=$text==='/wallet' || $text===$textbotlang['textbot']['accountWallet'];
+    if ($modernView && $walletRequested && customerView((string)$from_id,$editView,
+        fn()=>customerWalletView($pdo,(string)$from_id,$user,$textbotlang,$words,$viewLabels))) {
+        step('home',$from_id);
+        return;
+    }
     $dateacc = jdate('Y/m/d');
     $current_time = time();
     $timeacc = jdate('H:i:s', $current_time);
@@ -3684,6 +3722,12 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $textscore = sprintf($textbotlang['users']['affiliates']['referralLink'], $usernamebot, $user['codeInvitation']);
     }
     $text_account = sprintf($textbotlang['users']['account']['info'], $from_id, $first_name, $user['codeInvitation'], $numberphone, $userjoin, $Balanceuser, $countorder, $countpayment, $user['affiliatescount'], $groupuser, $textscore, $textinvite, $dateacc, $timeacc);
+    if ($modernView && !$walletRequested && customerView((string)$from_id,$editView,fn()=>customerAccountView(
+        $user,$textbotlang,$words,$viewLabels,$groupuser,$userjoin,$countpayment,$text_account,
+        isset($dashboardActions['text_Purchased_services'])))) {
+        step('home',$from_id);
+        return;
+    }
     if ($datain == "account") {
         Editmessagetext($from_id, $message_id, $text_account, $keyboardPanel);
     } else {
@@ -7074,7 +7118,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $text_change_lang = $textbotlang['language']['selectPrompt'];
     Editmessagetext($from_id, $message_id, $text_change_lang, $keyboard_language);
 
-} elseif (preg_match('/^setlang:(.*)/', $datain, $dataget)) {
+} elseif (preg_match('/^setlang:(fa|en|ru|zh)$/D', $datain, $dataget)) {
     $lang = $dataget[1];
     update("user", "lang", $lang, "id", $from_id);
     $keyboard_back = json_encode([

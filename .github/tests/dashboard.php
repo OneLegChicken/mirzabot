@@ -52,4 +52,5 @@ checkPromo($sent[0]==='Welcome' && $sent[1]['keyboard'][0][0]['text']==='Shop'
 $inline=json_decode(dashboardClassicKeyboard('{"inline_keyboard":[]}',true,'Modern'),true);
 checkPromo($inline['inline_keyboard'][0][0]['callback_data']==='dash:modern','classic inline switch');
 checkPromo(dashboardClassicKeyboard($keyboard,false,'Modern')===$keyboard,'unchanged classic');
+require __DIR__.'/customer_views.php';
 echo "Dashboard checks passed\n";

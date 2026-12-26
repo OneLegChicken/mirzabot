@@ -7,6 +7,7 @@ require_once __DIR__ . '/backend/payment_settings.php';
 require_once __DIR__ . '/backend/card_review.php';
 require_once __DIR__ . '/backend/promotions.php';
 require_once __DIR__ . '/backend/dashboard.php';
+require_once __DIR__ . '/backend/customer_views.php';
 require_once __DIR__ . '/backend/subscriptions.php';
 require_once __DIR__ . '/backend/payment_gateways.php';
 require_once __DIR__ . '/backend/payment_orders.php';
@@ -847,7 +848,7 @@ function languagechange($path_dir = null, string $lang = 'fa')
     global $from_id;
     $user_lang = select("user", "*", "id", $from_id);
     $lang = $user_lang ? $user_lang['lang'] : $lang;
-    $allowed = ['fa', 'en', 'ar', 'ru', 'zh'];
+    $allowed = ['fa', 'en', 'ru', 'zh'];
     if (!in_array($lang, $allowed, true))
         $lang = 'fa';
     $base_dir = $path_dir ?: __DIR__;

@@ -113,6 +113,7 @@ function dashboardBlocks(array $words,array $actions,int $balance,array $tier,st
         };
         $groups[$group][]=$item;
     }
+    if (isset($actions['accountwallet'])) $groups[5][]=$button('👤 '.$words[5],'dash:account');
     $groups[5][]=$button('🏆 '.$words[3],'club_status');
     $groups[5][]=$button($orders,'trackorders:1');
     if ($admin!==null) $groups[6][]=$button($admin,'admin');
