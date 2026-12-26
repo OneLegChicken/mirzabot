@@ -156,7 +156,7 @@ $keyboardPanel = json_encode([
 if ($adminrulecheck['rule'] == "administrator") {
     $keyboardadmin = json_encode([
         'keyboard' => [
-            ...((string)$from_id===(string)$adminnumber ? [[['text'=>'🎁 کمپین‌ها و وفاداری']]] : []),
+            ...((string)$from_id===(string)$adminnumber ? [[['text'=>'🎁 کمپین‌ها و وفاداری'],['text'=>'📱 نمای منوی مشتریان']]] : []),
             [['text' => $textbotlang['Admin']['Status']['btn']]],
             [['text' => $textbotlang['Admin']['btnKeyboard']['managementPanel']], ['text' => $textbotlang['Admin']['btnKeyboard']['addPanel']]],
             [['text' => $textbotlang['keyboard']['quickSetTimePrice']], ['text' => $textbotlang['keyboard']['quickSetVolumePrice']]],

@@ -474,6 +474,8 @@ function mirza_install_required_files(): array
         'backend/card_scan.php' => 'Receipt image checks',
         'backend/card_risk.php' => 'Approval limits',
         'backend/card_review.php' => 'بررسی رسید',
+        'backend/dashboard.php' => 'منوی تلگرام',
+        'panel/inc/dashboard.php' => 'تنظیمات منوی تلگرام',
         'backend/loyalty.php' => 'باشگاه مشتریان',
         'backend/promo_menu.php' => 'منوی کمپین‌ها',
         'panel/js/promotions.js' => 'انتخاب و شبیه‌سازی',

@@ -20,8 +20,27 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && in_array($_POST['action']??'', ['prom
     }
     exit;
 }
+if ($_SERVER['REQUEST_METHOD']==='POST' && ($_POST['action']??'')==='dashboard_mode') {
+    panelRequire('owner');
+    csrf_check_post();
+    $admin=db_fetch($pdo,'SELECT password FROM admin WHERE id_admin=?',[$owner]);
+    $saved=false;
+    try {
+        if (is_string($_POST['current_password']??null) && check_login_rate($_SERVER['REMOTE_ADDR']??'0.0.0.0')
+            && password_verify($_POST['current_password'],$admin['password']) && panelVerify($pdo,$factor,panelCode(),false)) {
+            dashboardSetPolicy($pdo,(string)$owner,(string)$owner,$_POST['mode']??'');
+            $saved=true;
+        }
+    } catch (Throwable $e) {
+        error_log('Dashboard policy update failed');
+    }
+    if (!$saved) panelAudit('dashboard.mode','denied');
+    $_SESSION['dashboard_saved']=$saved;
+    header('Location: settings.php?tab=dashboard');
+    exit;
+}
 $tab = $_GET['tab'] ?? 'appearance';
-if (in_array($tab, ['permissions', 'audit', 'system', 'receipts', 'promotions', 'backups'], true)) panelRequire('owner');
+if (in_array($tab, ['permissions', 'audit', 'system', 'receipts', 'promotions', 'dashboard', 'backups'], true)) panelRequire('owner');
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'permissions') {
     panelSavePermissions();
 }
@@ -149,6 +168,7 @@ $tabs = [
 
 ];
 if (panelOwner()) {
+    $tabs['dashboard']=['icon'=>'settings','label'=>$panelLang==='fa'?'منوی تلگرام':'Telegram menu'];
     $tabs['promotions'] = ['icon'=>'settings','label'=>$panelLang==='fa'?'کمپین‌ها و وفاداری':'Promotions'];
     $tabs['receipts'] = ['icon' => 'settings', 'label' => $panelLang === 'fa' ? 'بررسی رسیدها' : 'Receipt review'];
     $tabs['permissions'] = ['icon' => 'users', 'label' => $accessText['permissions']];
@@ -174,7 +194,7 @@ include __DIR__ . '/inc/layout_head.php';
     <?php endforeach; ?>
 </div>
 
-<?php if ($tab === 'appearance'): ?>
+<?php if ($tab === 'dashboard'): require __DIR__.'/inc/dashboard.php'; elseif ($tab === 'appearance'): ?>
 
     <div class="card fade-up">
         <div class="card-head">

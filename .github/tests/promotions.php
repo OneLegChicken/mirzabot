@@ -164,4 +164,5 @@ foreach (['fa','en'] as $panelLang) {
     checkPromo(substr_count($html,'data-picker=')===6 && str_contains($html,'data-price')
         && str_contains($html,'user.php?id=7') && str_contains($html,'name="code"'),'owner view');
 }
+require __DIR__.'/dashboard.php';
 echo "Customer club and promotion menu checks passed\n";

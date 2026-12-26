@@ -65,6 +65,13 @@ def exercise(port, password):
     assert status == 200 and 'class="metric-switch"' in overview and 'user.php?id=99' in overview
     series = json.loads(visit("index.php?ajax=1&range=week")[2])
     assert len(series) == 4 and len(series[0]["points"]) == 7 and series[0]["total"] == "25,000"
+    dashboard = "settings.php?tab=dashboard&lang=en"
+    status, _, page = visit(dashboard)
+    assert status == 200 and 'value="classic" checked' in page
+    switch = dict(action="dashboard_mode", current_password=password, mode="choice")
+    assert visit(dashboard, dict(switch, _csrf="bad"))[0] == 403
+    assert visit(dashboard, dict(switch, _csrf=next_token))[0] == 302
+    assert 'value="choice" checked' in visit(dashboard)[2]
     backups = "settings.php?tab=backups&lang=en"
     status, _, page = visit(backups)
     assert status == 200 and 'id="verify-key"' in page and 'age --decrypt' in page
@@ -191,7 +198,7 @@ def exercise(port, password):
     form.update(username="staff", password=password)
     staff_cookie = login()
     assert visit(settings)[0] == 200
-    for route in [access, audit, "settings.php?tab=receipts", "receipt.php?id=1", "settings.php?tab=backups", "settings.php?tab=system",
+    for route in [access, audit, "settings.php?tab=dashboard", "settings.php?tab=receipts", "receipt.php?id=1", "settings.php?tab=backups", "settings.php?tab=system",
                   "users.php", "product.php", "bottext.php", "user_action.php", "index.php"]:
         assert visit(route)[0] == 403, route
     assert action("save_backup_recipient", recipient="invalid") == 403

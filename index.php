@@ -18,6 +18,8 @@ require_once 'function.php';
 require_once __DIR__ . '/customer_orders.php';
 mirzaEnsureInstallerRemoved();
 require_once 'keyboard.php';
+$dashboardActions=dashboardActions($keyboardRows,$replacements);
+$mainKeyboard=$keyboard;
 require_once 'vendor/autoload.php';
 require_once 'panels.php';
 $textbotlang = languagechange();
@@ -437,7 +439,7 @@ if ($user['joinchannel'] != "active") {
         if ($datain == "confirmchannel") {
             if (count($channels) == 0) {
                 deletemessage($from_id, $message_id);
-                sendmessage($from_id, $textbotlang['users']['text_start'], $keyboard, 'html');
+                dashboardHome($pdo,(string)$from_id,$user,$dashboardActions,$textbotlang,(bool)$admin_idss,$mainKeyboard);
                 telegram('answerCallbackQuery', [
                     'callback_query_id' => $callback_query_id,
                     'text' => $textbotlang['users']['channel']['confirmed'],
@@ -522,6 +524,46 @@ if ($user['joinchannel'] != "active") {
         }
     }
 }
+if ($Chat_type!=='private' && (in_array($datain,['start','backuser','confirmchannel'],true)
+    || in_array($text,['/start','start',$textbotlang['users']['backbtn']],true))) return;
+if ($Chat_type==='private') {
+    $dashboardAdminRequest=$text==='📱 نمای منوی مشتریان' || $text==='/dashboard' || str_starts_with($datain,'dashadmin:');
+    if ($dashboardAdminRequest) {
+        if ($callback_query_id) telegram('answerCallbackQuery',['callback_query_id'=>$callback_query_id]);
+        if ((string)$from_id===(string)$adminnumber && in_array($from_id,$admin_ids) && $adminrulecheck['rule']==='administrator') {
+            dashboardAdmin($pdo,(string)$from_id,(string)$adminnumber,$datain);
+        }
+        return;
+    }
+    $words=dashboardLabels($user['lang']??'fa');
+    $requestedView=match (true) {
+        $text==='/classic' || $datain==='dash:classic'=>'classic',
+        $text==='/modern' || $text==='✨ '.$words[8] || $datain==='dash:modern'=>'modern',
+        default=>'',
+    };
+    [$viewMode,$canSwitch]=dashboardMode($pdo,(string)$from_id,$requestedView);
+    $keyboard=dashboardClassicKeyboard($mainKeyboard,$canSwitch,$words[8]);
+    if ($viewMode==='modern') {
+        // Other flows keep their own controls. Offer one route home in place of the old keyboard.
+        $keyboard=json_encode(['inline_keyboard'=>[[['text'=>'🏠 '.$words[0],'callback_data'=>'start']]]]);
+    }
+    if ($callback_query_id && (str_starts_with($datain,'dash:') || in_array($datain,['start','club_status'],true))) {
+        telegram('answerCallbackQuery',['callback_query_id'=>$callback_query_id]);
+    }
+    if ($requestedView!=='' || $text==='/menu') {
+        $datain='start';
+    } elseif (str_starts_with($datain,'dash:go:')) {
+        $action=substr($datain,8);
+        if ($viewMode!=='modern' || !isset($dashboardActions[$action]) || !in_array($user['step'],['home','none','',null],true)) {
+            sendmessage($from_id,$textbotlang['users']['sessionExpired'],$keyboard,'html');
+            return;
+        }
+        $text=$dashboardActions[$action];
+        $datain='';
+    }
+} elseif (str_starts_with($datain,'dash:') || str_starts_with($datain,'dashadmin:')) {
+    return;
+}
 if (preg_match('/\A(trackorders|trackpay|trackresume):([1-9][0-9]{0,9})\z/', $datain, $tracking)) {
     telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id]);
     if ($Chat_type !== 'private') {
@@ -545,7 +587,8 @@ if (preg_match('/\A(trackorders|trackpay|trackresume):([1-9][0-9]{0,9})\z/', $da
     return;
 }
 if ($Chat_type==='private' && ($datain==='club_status' || in_array($text,['/loyalty','🏆 باشگاه مشتریان'],true))) {
-    sendmessage($from_id,htmlspecialchars(clubCard($pdo,(string)$from_id),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'),null,'HTML');
+    sendmessage($from_id,htmlspecialchars(clubCard($pdo,(string)$from_id),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'),
+        $viewMode==='modern'?$keyboard:null,'HTML');
     return;
 }
 $promoInput=($user['step']??'')==='promo_input' && !$datain && $text!=='' && !str_starts_with((string)$text,'/');
@@ -564,9 +607,7 @@ if ($Chat_type==='private' && (string)$from_id===(string)$adminnumber && in_arra
     return;
 }
 if ($text == "/start" || $datain == "start" || $text == "start") {
-    sendmessage($from_id, $textbotlang['users']['text_start'], $keyboard, "html");
-    $accountSummary = buildAccountSummary($from_id);
-    if ($accountSummary !== null) sendmessage($from_id, $accountSummary, null, "html");
+    dashboardHome($pdo,(string)$from_id,$user,$dashboardActions,$textbotlang,(bool)$admin_idss,$mainKeyboard,false,true);
     update("user", "Processing_value", "0", "id", $from_id);
     update("user", "Processing_value_one", "0", "id", $from_id);
     update("user", "Processing_value_tow", "0", "id", $from_id);
@@ -578,7 +619,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
 } elseif ($text == $textbotlang['users']['backbtn'] || $datain == "backuser") {
     if ($datain == "backuser")
         deletemessage($from_id, $message_id);
-    $message_id = sendmessage($from_id, $textbotlang['users']['back'], $keyboard, 'html');
+    dashboardHome($pdo,(string)$from_id,$user,$dashboardActions,$textbotlang,(bool)$admin_idss,$mainKeyboard,true);
     step('home', $from_id);
     update("user", "Processing_value", "0", "id", $from_id);
     update("user", "Processing_value_one", "0", "id", $from_id);
@@ -599,7 +640,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         return;
     }
     sendmessage($from_id, $textbotlang['users']['number']['active'], json_encode(['inline_keyboard' => [], 'remove_keyboard' => true]), 'html');
-    sendmessage($from_id, $textbotlang['users']['text_start'], $keyboard, 'html');
+    dashboardHome($pdo,(string)$from_id,$user,$dashboardActions,$textbotlang,(bool)$admin_idss,$mainKeyboard);
     update("user", "number", $user_phone, "id", $from_id);
     step('home', $from_id);
 } elseif ($text == $textbotlang['textbot']['purchasedServices'] || $text == '/services'
