@@ -226,9 +226,16 @@ function promoQuote(PDO $db,array $user,array $product,array $panel,string $type
             $title=$r['title'];
         }
         $net=$base-$saving;
-        $token=substr(hash('sha256',json_encode([$uid,$type,$product['code_product'],$panel['code_panel'],$base,$net,$winner,$campaign,$coupon['codeDiscount']??''])),0,16);
+        $identity=[$uid,$type,$product['code_product'],$panel['code_panel'],$base,$net,$winner,$campaign,$coupon['codeDiscount']??''];
+        $context=$buy ? json_decode((string)($user['Processing_value']??''),true) : null;
+        $builder=$product['code_product']==='customvolume' ? ($context['builder']??null) : null;
+        if ($builder!==null) {
+            $identity[]=[(string)$product['Service_time'],(string)$product['Volume_constraint'],$builder['nonce']];
+        }
+        $token=substr(hash('sha256',json_encode($identity)),0,16);
         if ($ref!==null) {
             if ($expected!==$token) throw new DomainException('Price changed');
+            if ($builder!==null) planClaim($db,$user,$panel,$product,$context,$now);
             if ($campaign!==null) {
                 $attempt=$message===null ? null : $uid.':'.$message;
                 if ($attempt!==null && promoSql($db,'SELECT 1 FROM promotion_orders WHERE attempt=?',[$attempt])->fetchColumn()) {

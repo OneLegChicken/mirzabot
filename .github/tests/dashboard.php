@@ -5,7 +5,7 @@ require_once __DIR__.'/../../backend/dashboard.php';
 function telegram($method,$data) {
     global $apiWorks,$request;
     $request=[$method,$data];
-    return ['ok'=>$apiWorks];
+    return ['ok'=>$apiWorks,'result'=>['message_id'=>42]];
 }
 checkPromo(dashboardMode($pdo,'8','modern')===['classic',false],'safe upgrade default');
 dashboardAdmin($pdo,'8','99','dashadmin:save:choice');
@@ -53,4 +53,5 @@ $inline=json_decode(dashboardClassicKeyboard('{"inline_keyboard":[]}',true,'Mode
 checkPromo($inline['inline_keyboard'][0][0]['callback_data']==='dash:modern','classic inline switch');
 checkPromo(dashboardClassicKeyboard($keyboard,false,'Modern')===$keyboard,'unchanged classic');
 require __DIR__.'/customer_views.php';
+require __DIR__.'/plan_builder.php';
 echo "Dashboard checks passed\n";

@@ -330,6 +330,12 @@ if (floor($TimeLastMessage / 60) >= 1) {
     clearSelectCache('user');
 } else {
     if (!in_array($from_id, $admin_ids)) {
+        // Repeated plan adjustments should pause before the general spam block.
+        if ($user['step']==='plan_builder' && str_starts_with($datain,'plan:') && (int)$user['message_count']>=29) {
+            telegram('answerCallbackQuery',['callback_query_id'=>$callback_query_id,
+                'text'=>($user['lang']??'fa')==='fa'?'لطفاً یک دقیقه صبر کنید.':'Please wait one minute.']);
+            return;
+        }
         $addmessage = intval($user['message_count']) + 1;
         update("user", "message_count", $addmessage, "id", $from_id);
         if (intval($addmessage) >= 35) {
@@ -571,6 +577,27 @@ if ($Chat_type==='private') {
     }
 } elseif (str_starts_with($datain,'dash:') || str_starts_with($datain,'dashadmin:')) {
     return;
+}
+$manualPlan=false;
+if (str_starts_with($datain,'plan:')) {
+    if ($callback_query_id) telegram('answerCallbackQuery',['callback_query_id'=>$callback_query_id]);
+    if ($Chat_type!=='private') return;
+    try {
+        if (!$modernView || !check_active_btn($setting['keyboardmain'],'text_sell')
+            || ($setting['get_number']==='onAuthenticationphone' && $user['number']==='none')) {
+            throw new DomainException('Purchase unavailable');
+        }
+        $selection=planHandle($pdo,$user,(int)$message_id,$datain,$textbotlang['users']['backbtn']);
+    } catch (DomainException $e) {
+        sendmessage($from_id,$textbotlang['users']['sessionExpired'],$keyboard,'html');
+        return;
+    }
+    if ($selection===null) return;
+    // Continue through normal user naming, invoice, coupon and payment checks.
+    $manualPlan=$selection==='manual';
+    $datain=match ($selection) { 'manual'=>'customsellvolume','back'=>'backuser',default=>'' };
+    $text=$datain===''?$selection:'';
+    if ($datain==='') deletemessage($from_id,$message_id);
 }
 if (preg_match('/\A(trackorders|trackpay|trackresume):([1-9][0-9]{0,9})\z/', $datain, $tracking)) {
     telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id]);
@@ -3811,6 +3838,9 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             $maxvolume = $maxvolume[$user['agent']];
             $nullproduct = select("product", "*", null, null, "count");
             if ($nullproduct == 0) {
+                if ($modernView && !$manualPlan && $marzban_list_get && planOpen($pdo,$user,$marzban_list_get,$textbotlang['users']['backbtn'])) {
+                    return;
+                }
                 $textcustom = sprintf($textbotlang['users']['sell']['customVolumePrompt3'], $custompricevalue, $mainvolume, $maxvolume);
                 sendmessage($from_id, $textcustom, $backuser, 'html');
                 step('gettimecustomvol', $from_id);
@@ -3914,6 +3944,9 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $mainvolume = $mainvolume[$user['agent']];
         $maxvolume = json_decode($marzban_list_get['maxvolume'], true);
         $maxvolume = $maxvolume[$user['agent']];
+        if ($modernView && !$manualPlan && $marzban_list_get && planOpen($pdo,$user,$marzban_list_get,$textbotlang['users']['backbtn'])) {
+            return;
+        }
         $textcustom = sprintf($textbotlang['users']['sell']['customVolumePrompt4'], $custompricevalue, $mainvolume, $maxvolume);
         sendmessage($from_id, $textcustom, $backuser, 'html');
         step('gettimecustomvol', $from_id);
@@ -4047,13 +4080,18 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     }
 } elseif ($datain == "customsellvolume") {
     $userdate = json_decode($user['Processing_value'], true);
-    $marzban_list_get = select("marzban_panel", "*", "name_panel", $userdate['name_panel'], "select");
-    $eextraprice = json_decode($marzban_list_get['pricecustomvolume'], true);
-    $custompricevalue = $eextraprice[$user['agent']];
-    $mainvolume = json_decode($marzban_list_get['mainvolume'], true);
-    $mainvolume = $mainvolume[$user['agent']];
-    $maxvolume = json_decode($marzban_list_get['maxvolume'], true);
-    $maxvolume = $maxvolume[$user['agent']];
+    $marzban_list_get = empty($userdate['name_panel']) ? null : select("marzban_panel", "*", "name_panel", $userdate['name_panel'], "select");
+    if (!$marzban_list_get || !check_active_btn($setting['keyboardmain'],'text_sell')) {
+        sendmessage($from_id,$textbotlang['users']['sessionExpired'],$keyboard,'html');
+        return;
+    }
+    if ($modernView && !$manualPlan && planOpen($pdo,$user,$marzban_list_get,$textbotlang['users']['backbtn'])) {
+        deletemessage($from_id,$message_id);
+        return;
+    }
+    $custompricevalue = json_decode($marzban_list_get['pricecustomvolume'], true)[$user['agent']];
+    $mainvolume = json_decode($marzban_list_get['mainvolume'], true)[$user['agent']];
+    $maxvolume = json_decode($marzban_list_get['maxvolume'], true)[$user['agent']];
     $textcustom = sprintf($textbotlang['users']['sell']['customVolumePrompt5'], $custompricevalue, $mainvolume, $maxvolume);
     sendmessage($from_id, $textcustom, $backuser, 'html');
     deletemessage($from_id, $message_id);
@@ -4096,7 +4134,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         'show_alert' => true,
     ]);
 } elseif ($user['step'] == "getvolumecustomusername" || preg_match('/^prodcutservices_(.*)/', $datain, $dataget)) {
-    $prodcut = $dataget[1];
+    $prodcut = $dataget[1] ?? null;
     $userdate = json_decode($user['Processing_value'], true);
     if ($user['step'] == "getvolumecustomusername") {
         if (!ctype_digit($text)) {
@@ -4284,7 +4322,12 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         sendmessage($from_id, $textbotlang['users']['sell']['productNotFound'], null, 'HTML');
         return;
     }
-    cancelPendingGatewayOrders($from_id);
+    if (!isset($userdate['builder'])) cancelPendingGatewayOrders($from_id);
+    if (isset($userdate['builder']) && (!check_active_btn($setting['keyboardmain'],'text_sell')
+        || ($setting['get_number']==='onAuthenticationphone' && $user['number']==='none'))) {
+        sendmessage($from_id,$textbotlang['users']['sessionExpired'],$keyboard,'html');
+        return;
+    }
     if ($datain == "confirmandgetserviceDiscount") {
         $stmt = $pdo->prepare("SELECT * FROM discountsell WHERE (code_product = :code_product OR code_product = 'all') AND (code_panel = :code_panel OR code_panel = '/all') AND codeDiscount = :codeDiscount AND (agent = :agent OR agent = 'allusers') AND (type = 'all' OR type = 'buy')");
         $stmt->execute([
@@ -4335,6 +4378,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         sendmessage($from_id, 'قیمت یا شرایط تخفیف تغییر کرد. لطفاً دوباره فاکتور بگیرید. / Please refresh your invoice.', null, 'HTML');
         return;
     }
+    if (isset($userdate['builder'])) cancelPendingGatewayOrders($from_id);
     $priceproduct = $quote['net'];
     $discountApplied = $quote['winner'] === 'coupon' ? $partsdic[0] : null;
     if ($discountApplied !== null && !consumeDiscountCode($discountApplied, $from_id)) {
@@ -4593,6 +4637,13 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $stmt->bindParam(':Location', $userdate['name_panel'], PDO::PARAM_STR);
     $stmt->execute();
     $info_product = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (preg_match('/^customvolume_[0-9]+_[0-9]+$/D',(string)$user['Processing_value_one'])) {
+        $info_product=['code_product'=>'customvolume'];
+    }
+    if (!$info_product) {
+        sendmessage($from_id,$textbotlang['users']['sell']['productNotFound'],$keyboard,'HTML');
+        return;
+    }
     $marzban_list_get = select("marzban_panel", "*", "name_panel", $userdate['name_panel'], "select");
     if (!rowExists("discountsell", "codeDiscount", $text)) {
         sendmessage($from_id, $textbotlang['users']['Discount']['notcode'], $backuser, 'HTML');

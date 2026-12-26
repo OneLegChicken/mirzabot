@@ -25,3 +25,13 @@ Run `php .github/tests/promotions.php` to exercise the screens with SQLite fixtu
 2. Open a filtered subscription page, select a service, refresh it and return to the same page. Check both limited and unlimited plans.
 3. Refresh the club view twice. Verify that progress is unchanged and no messages are sent to other customers.
 4. Switch to Classic and reopen the menu. Verify that the saved choice survives another visit.
+
+## Phase 9.2 · Custom subscription builder
+
+In Modern view, choose **Buy → server → Custom plan**. The builder also opens on the existing custom-only route when the store has no preset products. It uses each server’s existing per-agent limits, daily rate and price per GB. Fixed products, renewals and bulk orders keep their existing flows.
+
+Choose a duration and traffic allowance, or adjust either by one or ten units. The summary shows the base price, best eligible automatic discount, final price, wallet balance and any shortfall for prepaid accounts. Refresh recalculates the quote. Manual entry remains available for exact values.
+
+**Review invoice** continues to username selection if required, then the regular invoice and optional coupon step. A preview never reserves campaign budget or charges a wallet. If the total changes before review, check the revised price and press Review again. The builder and its invoice share a 15-minute window from opening, subject to the existing inactivity timeout. Restart with `/buy` after expiry.
+
+Run `php .github/tests/promotions.php` for the simulated builder and checkout tests. On a staging bot, check the minimum and maximum buttons, both username modes, manual entry and a price change before confirmation. Verify that only one invoice can be confirmed per builder session.

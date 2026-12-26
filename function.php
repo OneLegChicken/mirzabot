@@ -8,6 +8,7 @@ require_once __DIR__ . '/backend/card_review.php';
 require_once __DIR__ . '/backend/promotions.php';
 require_once __DIR__ . '/backend/dashboard.php';
 require_once __DIR__ . '/backend/customer_views.php';
+require_once __DIR__ . '/backend/plan_builder.php';
 require_once __DIR__ . '/backend/subscriptions.php';
 require_once __DIR__ . '/backend/payment_gateways.php';
 require_once __DIR__ . '/backend/payment_orders.php';
