@@ -56,12 +56,15 @@ if (!in_array($Chat_type, ["private", "supergroup"]))
 if (isset($chat_member))
     return;
 if ($Chat_type === 'private' && isset($update['message']['text'])
-    && preg_match('~^/(start|help|about|source)(?:@\w+)?(?:\s|$)~i', $update['message']['text'], $legalCommand)) {
+    && preg_match('~^/(about|source)(?:@\w+)?(?:\s|$)~i', $update['message']['text'])) {
     require_once __DIR__ . '/legal.php';
-    sendmessage($from_id, mirzaLegalNotice(), null, 'HTML');
-    if (in_array(strtolower($legalCommand[1]), ['about', 'source'], true)) {
-        return;
-    }
+    telegram('sendMessage', [
+        'chat_id' => $from_id,
+        'text' => mirzaLegalNotice(),
+        'parse_mode' => 'HTML',
+        'disable_web_page_preview' => true,
+    ]);
+    return;
 }
 $first_name = sanitizeUserName($first_name);
 $setting = config_all('setting');

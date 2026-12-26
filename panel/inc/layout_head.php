@@ -21,6 +21,13 @@ $initials = mb_strtoupper(mb_substr($currentUser, 0, 1, 'UTF-8'), 'UTF-8');
   <?php if (isset($viewText)): ?>
     <link rel="stylesheet" href="css/workspace.css?v=<?= filemtime(__DIR__ . '/../css/workspace.css') ?>">
   <?php endif; ?>
+  <style nonce="<?= $panelNonce ?>">
+    .sidebar-nav form button.nav-item {
+      appearance:none; width:100%; background:transparent; border:0;
+      font-family:inherit; cursor:pointer; text-align:start;
+    }
+    .sidebar-nav form button.nav-item:hover { background:var(--sf2) }
+  </style>
   <script nonce="<?= $panelNonce ?>">
     (function () {
       var t = localStorage.getItem('panel-theme') || 'navy';
